@@ -1,0 +1,6 @@
+{
+  "name": "jaraqeh",
+  "description": "جرقه — پلتفرم مینی‌گیم‌های فوری و اجتماعی با طراحی شیشه مایع و بازی‌های دست‌ساز.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
