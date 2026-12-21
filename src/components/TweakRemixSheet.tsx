@@ -1,14 +1,16 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameConfig, GameItem, TweakableMiniGameEngine } from '../types/app';
 import { copyTextSafe, PALETTES_BY_ENGINE, toPersianDigits } from '../data/initialData';
 import { createMiniGameEngine } from '../games/registry';
+import { encodeRemixShareUrl, type SoundMood } from '../services/promptMutator';
 import {
-  encodeRemixShareUrl,
-  parseRemixPrompt,
-  type SoundMood,
-} from '../services/promptMutator';
+  formatGameHandleTag,
+  getQuickPromptsForGame,
+  remixPromptAdapter,
+} from '../services/remixPromptAdapter';
 import { soundService } from '../services/soundService';
 import { CloseIcon, LinkIcon, RestartIcon } from './Icons';
+import { GamePosterArtwork } from './GamePosterArtwork';
 import { ErrorBoundary } from './ErrorBoundary';
 
 interface TweakRemixSheetProps {
@@ -19,15 +21,6 @@ interface TweakRemixSheetProps {
   onSaveRemix: (baseGame: GameItem, title: string, config: GameConfig) => void;
   onToast: (message: string) => void;
 }
-
-const REMIX_QUICK_PROMPTS = [
-  'سرعت ۲ برابر شه',
-  'جاذبه کم شه',
-  'سخت‌تر و دیوانه‌وار شه',
-  'تمش بنفش تیره شه',
-  'آروم و ریلکس شه',
-  'موانع بزرگ‌تر شن',
-];
 
 export const TweakRemixSheet = memo(function TweakRemixSheet({
   open,
@@ -41,17 +34,31 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
   const [config, setConfig] = useState<GameConfig | null>(null);
   const [mode, setMode] = useState<'sliders' | 'prompt'>('sliders');
   const [prompt, setPrompt] = useState('');
+  const [isApplyingPrompt, setIsApplyingPrompt] = useState(false);
   const [appliedChanges, setAppliedChanges] = useState<string[]>([]);
+  const [lastTargetTag, setLastTargetTag] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TweakableMiniGameEngine | null>(null);
+
+  const gameHandleTag = useMemo(
+    () => (game ? formatGameHandleTag(game.title) : '@بازی'),
+    [game]
+  );
+
+  const quickPrompts = useMemo(
+    () => (game ? getQuickPromptsForGame(game.engineId) : []),
+    [game]
+  );
 
   useEffect(() => {
     if (open && game) {
       setTitle(`${game.title} (ریمیکس)`);
       setConfig({ ...game.config, palette: { ...game.config.palette } });
       setAppliedChanges([]);
+      setLastTargetTag('');
       setPrompt('');
+      setIsApplyingPrompt(false);
     }
   }, [open, game]);
 
@@ -100,26 +107,41 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
     setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
-  const handleApplyPrompt = (rawText?: string) => {
-    if (!game || !config) return;
+  const handleApplyPrompt = async (rawText?: string) => {
+    if (!game || !config || isApplyingPrompt) return;
     const text = (rawText ?? prompt).trim();
     if (!text) return;
-    const result = parseRemixPrompt(text, config, game.engineId);
-    setConfig(result.config);
-    if (result.matchedAny) {
+
+    setIsApplyingPrompt(true);
+    try {
+      const result = await remixPromptAdapter.execute({
+        gameId: game.id,
+        gameTitle: game.title,
+        engineId: game.engineId,
+        currentConfig: config,
+        promptText: text,
+      });
+
+      setConfig(result.nextConfig);
       setAppliedChanges(result.changes);
-      soundService.playBonus();
-      onToast(`${toPersianDigits(result.changes.length)} تغییر روی بازی اعمال شد!`);
-    } else {
-      setAppliedChanges(['دستور خاصی پیدا نشد؛ مثلاً بنویس «سرعت ۲ برابر شه» یا «تمش بنفش تیره شه»']);
-      soundService.playTap();
+      setLastTargetTag(result.targetTag);
+
+      if (result.matchedAny) {
+        soundService.playBonus();
+        onToast(`${toPersianDigits(result.changes.length)} تغییر روی ${result.targetTag} اعمال شد!`);
+      } else {
+        soundService.playTap();
+      }
+    } finally {
+      setIsApplyingPrompt(false);
     }
   };
 
   const handleResetOriginal = () => {
     if (!game) return;
     setConfig({ ...game.config, palette: { ...game.config.palette } });
-    setAppliedChanges(['به تنظیمات اصلی بازگردانی شد']);
+    setAppliedChanges([`تنظیمات ${gameHandleTag} به حالت اصلی برگشت`]);
+    setLastTargetTag(gameHandleTag);
     setPrompt('');
     soundService.playToggle(false);
     onToast('تنظیمات به حالت اصلی برگشت');
@@ -230,54 +252,76 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
 
             {mode === 'prompt' ? (
               <div className="flex flex-col gap-3">
-                <div className="glass-static rounded-[20px] p-3">
+                {/* Prompt Box with persistent @game-name reference chip */}
+                <div className="glass-static rounded-[22px] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.08] py-1 pl-2.5 pr-1 text-[11.5px] font-bold text-white">
+                      <span className="h-5 w-5 shrink-0 overflow-hidden rounded-full border border-white/15">
+                        <GamePosterArtwork variant={game.posterVariant} />
+                      </span>
+                      <span dir="rtl" className="truncate">
+                        {gameHandleTag}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[10.5px] font-medium text-white/45">
+                      مخاطب دستور
+                    </span>
+                  </div>
+
                   <textarea
                     rows={2}
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="به فارسی یا انگلیسی بنویس... (مثلاً: سرعت ۲ برابر شه و تمش بنفش تیره شه)"
-                    className="w-full resize-none bg-transparent text-[13px] text-white placeholder:text-white/40 focus:outline-none"
+                    placeholder={`دستور به ${gameHandleTag}... (مثلاً: سرعت ۲ برابر شه یا تمش بنفش تیره شه)`}
+                    className="w-full resize-none bg-transparent text-[13px] leading-relaxed text-white placeholder:text-white/40 focus:outline-none"
                   />
+
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={handleResetOriginal}
-                      className="rounded-full bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold text-white/75 cursor-pointer"
+                      className="rounded-full bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold text-white/75 cursor-pointer active:scale-95 transition-transform"
                     >
                       بازگردانی به اصلی
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleApplyPrompt()}
-                      className="liquid-glass-bright rounded-full px-4 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                      disabled={isApplyingPrompt}
+                      onClick={() => void handleApplyPrompt()}
+                      className="liquid-glass-bright rounded-full px-4 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
                     >
-                      اعمال آنی
+                      {isApplyingPrompt ? 'در حال اعمال...' : 'اعمال آنی'}
                     </button>
                   </div>
                 </div>
 
-                {/* Quick Prompt Chips */}
-                <div className="flex flex-wrap gap-1.5">
-                  {REMIX_QUICK_PROMPTS.map((qp) => (
-                    <button
-                      key={qp}
-                      type="button"
-                      onClick={() => {
-                        setPrompt(qp);
-                        handleApplyPrompt(qp);
-                      }}
-                      className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-white/80 cursor-pointer active:scale-95 transition-transform"
-                    >
-                      {qp}
-                    </button>
-                  ))}
+                {/* Tailored Game-Specific Quick Prompt Chips */}
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold text-white/50">
+                    پیشنهادهای سریع برای {gameHandleTag}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickPrompts.map((qp) => (
+                      <button
+                        key={qp}
+                        type="button"
+                        onClick={() => {
+                          setPrompt(qp);
+                          void handleApplyPrompt(qp);
+                        }}
+                        className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-white/82 cursor-pointer active:scale-95 transition-transform"
+                      >
+                        {qp}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Applied changes summary */}
+                {/* Applied changes summary referencing @game-name */}
                 {appliedChanges.length > 0 && (
                   <div className="glass-static rounded-[18px] p-3">
                     <div className="mb-1.5 text-[10.5px] font-bold text-white/55">
-                      خلاصه تغییرات اعمال‌شده
+                      خلاصه تغییرات روی {lastTargetTag || gameHandleTag}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {appliedChanges.map((ch, i) => (

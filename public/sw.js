@@ -1,7 +1,9 @@
-const CACHE_VERSION = 'jaraqeh-shell-v4.0.0';
+const CACHE_VERSION = 'jaraqeh-shell-v4.1.0';
 const APP_SHELL_URLS = [
   './',
   './index.html',
+  './download/',
+  './download/index.html',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
@@ -38,18 +40,20 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first, falling back to cached App Shell offline
+  // Navigation requests: network-first, falling back to appropriate cached shell offline
   if (request.mode === 'navigate') {
+    const isDownloadRoute = url.pathname.includes('/download');
+    const fallbackKey = isDownloadRoute ? './download/index.html' : './index.html';
     event.respondWith(
       fetch(request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy)).catch(() => {});
+            caches.open(CACHE_VERSION).then((cache) => cache.put(fallbackKey, copy)).catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match('./index.html').then((cached) => cached || caches.match('./')))
+        .catch(() => caches.match(fallbackKey).then((cached) => cached || caches.match('./index.html') || caches.match('./')))
     );
     return;
   }

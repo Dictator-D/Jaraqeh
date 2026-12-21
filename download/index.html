@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>دانلود و نصب جرقه — jaraqeh</title>
+    <meta
+      name="description"
+      content="نصب مستقیم اپلیکیشن وب پیشرونده (PWA) جرقه — پلتفرم مینی‌گیم‌های فوری ۶۰ تا ۱۲۰ هرتز، آفلاین و بدون نیاز به فروشگاه."
+    />
+    <meta property="og:title" content="دانلود و نصب جرقه — jaraqeh" />
+    <meta
+      property="og:description"
+      content="پلتفرم مینی‌گیم‌های فوری و اجتماعی با نرخ نوسازی تطبیقی، اجرای آفلاین و استودیو ریمیکس هوشمند."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="جرقه" />
+    <link rel="manifest" href="../manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="../icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../src/download/download.css" />
+  </head>
+  <body>
+    <!-- Subtle fixed ambient background lighting (zero paint during scroll) -->
+    <div class="ambient-bg" aria-hidden="true"></div>
+
+    <div class="page-wrap">
+      <!-- Top Minimal Header -->
+      <header class="site-header">
+        <a href="../" class="brand-link" aria-label="ورود به جرقه">
+          <svg
+            role="img"
+            aria-label="jaraqeh"
+            viewBox="2 0 192 54"
+            fill="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="height: 28px; width: auto; direction: ltr"
+          >
+            <g transform="rotate(-5 21 30)">
+              <path d="M 22 20 L 22 39 C 22 45.8 15.8 48.2 10.6 45.2" stroke="#000000" stroke-width="12.6" />
+              <path d="M 22 20 L 22 39 C 22 45.8 15.8 48.2 10.6 45.2" stroke="#F5F5F7" stroke-width="7.4" />
+              <circle cx="22" cy="9.2" r="4.6" fill="#FF375F" stroke="#000000" stroke-width="2.8" />
+            </g>
+            <g transform="rotate(3.5 41 30)">
+              <circle cx="40.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 49.1 21.4 L 49.1 38.6" stroke="#000000" stroke-width="12.6" />
+              <circle cx="40.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
+              <path d="M 49.1 21.4 L 49.1 38.6" stroke="#F5F5F7" stroke-width="7.4" />
+            </g>
+            <g transform="rotate(-3.5 66 29)">
+              <path d="M 61.5 21.4 L 61.5 38.6 M 61.5 28.5 C 61.5 22.8 66 20.8 71.8 21.8" stroke="#000000" stroke-width="12.6" />
+              <path d="M 61.5 21.4 L 61.5 38.6 M 61.5 28.5 C 61.5 22.8 66 20.8 71.8 21.8" stroke="#F5F5F7" stroke-width="7.4" />
+            </g>
+            <g transform="rotate(3 88 30)">
+              <circle cx="87.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 96.1 21.4 L 96.1 38.6" stroke="#000000" stroke-width="12.6" />
+              <circle cx="87.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
+              <path d="M 96.1 21.4 L 96.1 38.6" stroke="#F5F5F7" stroke-width="7.4" />
+            </g>
+            <g transform="rotate(-2.5 117 31)">
+              <circle cx="116.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 125.1 21.4 L 125.1 46.2" stroke="#000000" stroke-width="12.6" />
+              <circle cx="116.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
+              <path d="M 125.1 21.4 L 125.1 46.2" stroke="#F5F5F7" stroke-width="7.4" />
+            </g>
+            <g transform="rotate(3 145.5 30)">
+              <path d="M 137.4 29.6 L 154.2 29.6 C 154.2 23.8 150.4 21 145.6 21 C 140.4 21 136.8 24.8 136.8 30 C 136.8 35.4 140.6 38.8 146 38.8 C 149.4 38.8 152 37.6 153.6 35.7" stroke="#000000" stroke-width="12.4" />
+              <path d="M 137.4 29.6 L 154.2 29.6 C 154.2 23.8 150.4 21 145.6 21 C 140.4 21 136.8 24.8 136.8 30 C 136.8 35.4 140.6 38.8 146 38.8 C 149.4 38.8 152 37.6 153.6 35.7" stroke="#F5F5F7" stroke-width="7.2" />
+            </g>
+            <g transform="rotate(-2.5 175 27)">
+              <path d="M 166.8 11.8 L 166.8 38.6 M 166.8 28.6 C 166.8 22.8 171.2 20.8 176.2 20.8 C 181 20.8 184 23.8 184 29.2 L 184 38.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 166.8 11.8 L 166.8 38.6 M 166.8 28.6 C 166.8 22.8 171.2 20.8 176.2 20.8 C 181 20.8 184 23.8 184 29.2 L 184 38.6" stroke="#F5F5F7" stroke-width="7.4" />
+            </g>
+          </svg>
+        </a>
+
+        <span class="version-pill">نسخه ۴.۱ · PWA</span>
+      </header>
+
+      <!-- Hero Section -->
+      <main class="hero-grid">
+        <section class="hero-copy fade-up">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            پلتفرم مینی‌گیم‌های فوری و اجتماعی
+          </div>
+
+          <h1 class="hero-title">
+            جرقه را مستقیم روی گوشی‌ات
+            <span class="hero-accent">نصب و تمام‌صفحه بازی کن.</span>
+          </h1>
+
+          <p class="hero-desc">
+            سبک، بدون نیاز به دانلود از فروشگاه و آماده اجرا در کسری از ثانیه. با نرخ نوسازی تطبیقی
+            <strong>۶۰ تا ۱۲۰ هرتز</strong>، اجرای آفلاین و استودیوی هوشمند ریمیکس بدون کدنویسی.
+          </p>
+
+          <!-- Primary Install CTA + Secondary Web Link -->
+          <div class="cta-group">
+            <button id="install-btn" type="button" class="btn-primary">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 11 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+              <span id="install-btn-label">دانلود و نصب جرقه</span>
+            </button>
+
+            <a href="../" class="btn-secondary">
+              اجرای مستقیم در مرورگر
+            </a>
+          </div>
+
+          <!-- Status line -->
+          <p id="install-status" class="status-line" aria-live="polite">
+            آماده نصب روی اندروید، آیفون و دسکتاپ · بدون حجم اضافی
+          </p>
+
+          <!-- Smart Contextual Guide Card (shown when beforeinstallprompt is unavailable or user taps in iOS/in-app browser) -->
+          <div id="guide-card" class="guide-card" hidden>
+            <div class="guide-head">
+              <strong id="guide-title">راهنمای نصب سریع</strong>
+              <button id="guide-close" type="button" class="guide-close" aria-label="بستن راهنما">✕</button>
+            </div>
+            <ol id="guide-steps" class="guide-steps"></ol>
+            <div class="guide-actions">
+              <button id="copy-link-btn" type="button" class="btn-copy">
+                <span id="copy-link-label">کپی سریع لینک صفحه</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Trust Meta Strip -->
+          <div class="meta-strip">
+            <div class="meta-item">
+              <span class="meta-val">۱۲۰Hz</span>
+              <span class="meta-lbl">روانی تطبیقی</span>
+            </div>
+            <div class="meta-sep" aria-hidden="true"></div>
+            <div class="meta-item">
+              <span class="meta-val">آفلاین</span>
+              <span class="meta-lbl">کش App Shell</span>
+            </div>
+            <div class="meta-sep" aria-hidden="true"></div>
+            <div class="meta-item">
+              <span class="meta-val">&lt;۱ ثانیه</span>
+              <span class="meta-lbl">بارگذاری فوری</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sleek Minimal Phone Mockup -->
+        <aside class="mockup-col fade-up fade-delay" aria-hidden="true">
+          <div class="phone-frame">
+            <div class="phone-notch"></div>
+            <div class="phone-screen">
+              <div class="mock-header">
+                <span class="mock-word">jaraqeh</span>
+                <span class="mock-tabs">
+                  <span class="mock-tab active">برای تو</span>
+                  <span class="mock-tab">داغ‌ها</span>
+                </span>
+              </div>
+
+              <!-- Mini stage preview inspired by SparkBounce / FluxPop -->
+              <div class="mock-stage">
+                <div class="mock-hud-row">
+                  <span class="mock-pill">۱,۴۲۰</span>
+                  <span class="mock-pill"><i class="mock-dot"></i>۱.۶ هزار</span>
+                </div>
+                <div class="mock-bricks">
+                  <span style="background:#FF375F"></span>
+                  <span style="background:#F59E0B"></span>
+                  <span style="background:#9D6BFF"></span>
+                  <span style="background:#30D158"></span>
+                </div>
+                <div class="mock-bricks row-2">
+                  <span style="background:#0A84FF"></span>
+                  <span style="background:#FF375F"></span>
+                  <span style="background:#FFD60A"></span>
+                </div>
+                <div class="mock-ball"></div>
+                <div class="mock-paddle"></div>
+              </div>
+
+              <div class="mock-footer">
+                <div class="mock-creator">
+                  <span class="mock-avatar"></span>
+                  <div>
+                    <div class="mock-name">توپ جرقه</div>
+                    <div class="mock-sub">کنترل نرم سوایپ · ریمیکس زنده</div>
+                  </div>
+                </div>
+                <span class="mock-remix-pill">ریمیکس</span>
+              </div>
+
+              <div class="mock-dock">
+                <span class="dock-dot active"></span>
+                <span class="dock-dot"></span>
+                <span class="dock-dot plus">+</span>
+                <span class="dock-dot"></span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- Features Grid (Static Glassmorphism, Zero Live Blur) -->
+      <section class="features-grid fade-up fade-delay-2" aria-label="ویژگی‌های جرقه">
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+            </svg>
+          </div>
+          <h2>روانی تطبیقی ۶۰ تا ۱۲۰ هرتز</h2>
+          <p>
+            موتور مبتنی بر Delta-Time واقعی که روی نمایشگرهای 60Hz، 90Hz و 120Hz+ با سرعت یکسان و بدون لگ اجرا می‌شود.
+          </p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h.01" />
+              <path d="M2 8.82a15 15 0 0 1 20 0" />
+              <path d="M5 12.859a10 10 0 0 1 14 0" />
+              <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+            </svg>
+          </div>
+          <h2>نصب سبک و اجرای آفلاین</h2>
+          <p>
+            به‌محض نصب روی صفحه اصلی، با کش هوشمند App Shell حتی بدون اینترنت هم سریع و تمام‌صفحه باز می‌شود.
+          </p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 21v-7" />
+              <path d="M4 10V3" />
+              <path d="M12 21v-9" />
+              <path d="M12 8V3" />
+              <path d="M20 21v-5" />
+              <path d="M20 12V3" />
+              <path d="M2 14h4" />
+              <path d="M10 8h4" />
+              <path d="M18 16h4" />
+            </svg>
+          </div>
+          <h2>استودیو و ریمیکس با پرامپت</h2>
+          <p>
+            کافی است به فارسی یا انگلیسی بنویسی تا سرعت، سختی، جاذبه، پالت رنگی و صدا همان لحظه روی بازی تغییر کند.
+          </p>
+        </article>
+      </section>
+
+      <!-- Minimal Footer -->
+      <footer class="site-footer">
+        <span>© ۱۴۰۵ جرقه — jaraqeh</span>
+        <a href="../" class="footer-link">باز کردن اپلیکیشن</a>
+      </footer>
+    </div>
+
+    <script type="module" src="../src/download/main.ts"></script>
+  </body>
+</html>
