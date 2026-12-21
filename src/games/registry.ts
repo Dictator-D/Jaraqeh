@@ -1,5 +1,6 @@
 import type { EngineId, GameConfig, GameHudSnapshot, TweakableMiniGameEngine } from '../types/app';
-import { AsphaltApexEngine } from './AsphaltApex';
+import { SparkBounceEngine } from './SparkBounce';
+import { FluxPopEngine } from './FluxPop';
 import { PocketGridEngine } from './PocketGrid';
 import { StudioStackEngine } from './StudioStack';
 import { RooftopHopEngine } from './RooftopHop';
@@ -13,8 +14,10 @@ export function createMiniGameEngine(
   instanceKey?: string
 ): TweakableMiniGameEngine {
   switch (engineId) {
-    case 'asphalt-apex':
-      return new AsphaltApexEngine(canvas, config, initialBest, onHud, instanceKey);
+    case 'spark-bounce':
+      return new SparkBounceEngine(canvas, config, initialBest, onHud, instanceKey);
+    case 'flux-pop':
+      return new FluxPopEngine(canvas, config, initialBest, onHud, instanceKey);
     case 'pocket-grid':
       return new PocketGridEngine(canvas, config, initialBest, onHud, instanceKey);
     case 'studio-stack':

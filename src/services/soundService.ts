@@ -28,6 +28,7 @@ class SoundService {
   private volume = 0.72;
   private hapticsEnabled = true;
   private busUnsubscribers: Array<() => void> = [];
+  private unlockBound = false;
 
   constructor() {
     this.bindEventBus();
@@ -39,6 +40,17 @@ class SoundService {
       eventBus.on('haptic', (pattern) => this.haptic(pattern)),
       eventBus.on('sound', (cue) => this.playCue(cue))
     );
+  }
+
+  public bindUnlockListeners(): void {
+    if (this.unlockBound || typeof window === 'undefined') return;
+    this.unlockBound = true;
+    const unlock = () => {
+      this.ensureContext();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true, capture: true });
+    window.addEventListener('touchstart', unlock, { once: true, passive: true, capture: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true, capture: true });
   }
 
   public configure(enabled: boolean, volume: number, hapticsEnabled: boolean): void {
@@ -258,31 +270,51 @@ class SoundService {
     }
   }
 
+  public playTap(): void {
+    this.tone(620, 0.04, 'triangle', 0.075, 420);
+    hapticService.trigger('tap');
+  }
+
+  public playScore(combo = 1): void {
+    const pitchBoost = Math.min(8, Math.max(0, combo - 1));
+    const base = 440 * Math.pow(1.06, pitchBoost);
+    this.tone(base, 0.09, 'triangle', 0.11, base * 1.25);
+    hapticService.trigger(combo >= 3 ? 'combo' : 'score');
+  }
+
+  public playCombo(level: number): void {
+    const scale = [392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+    const freq = scale[Math.min(scale.length - 1, Math.max(0, level - 1))];
+    this.tone(freq, 0.11, 'sine', 0.11, freq * 1.18);
+    window.setTimeout(() => this.tone(freq * 1.25, 0.13, 'triangle', 0.08), 42);
+    hapticService.trigger('combo');
+  }
+
   public playTick(): void {
     this.tone(760, 0.045, 'triangle', 0.07, 520);
-    this.haptic(6);
+    hapticService.trigger('tap');
   }
 
   public playToggle(on: boolean): void {
     this.tone(on ? 540 : 380, 0.06, 'sine', 0.08, on ? 720 : 290);
-    this.haptic(8);
+    hapticService.trigger('tap');
   }
 
   public playLike(): void {
     this.tone(520, 0.09, 'sine', 0.11, 880);
     window.setTimeout(() => this.tone(780, 0.12, 'triangle', 0.08, 1040), 45);
-    this.haptic([8, 25, 10]);
+    hapticService.trigger('pop');
   }
 
   public playCopy(): void {
     this.tone(660, 0.08, 'sine', 0.09, 990);
-    this.haptic(10);
+    hapticService.trigger('score');
   }
 
   public playMechanicalClick(pitch = 1): void {
     this.tone(240 * pitch, 0.055, 'square', 0.07, 90);
     this.tone(680 * pitch, 0.035, 'triangle', 0.09, 320);
-    this.haptic(7);
+    hapticService.trigger('tap');
   }
 
   public playPentatonic(step: number): void {
@@ -290,7 +322,7 @@ class SoundService {
     const freq = scale[Math.min(scale.length - 1, Math.max(0, step % scale.length))];
     this.tone(freq, 0.18, 'triangle', 0.13);
     this.tone(freq * 1.5, 0.14, 'sine', 0.05);
-    this.haptic(step > 2 ? 12 : 7);
+    hapticService.trigger(step > 2 ? 'combo' : 'tap');
   }
 
   public playDriftWhoosh(): void {
@@ -313,24 +345,24 @@ class SoundService {
 
   public playJump(): void {
     this.tone(220, 0.14, 'triangle', 0.11, 480);
-    this.haptic(7);
+    hapticService.trigger('tap');
   }
 
   public playBonus(): void {
     this.tone(587.33, 0.08, 'sine', 0.1);
     window.setTimeout(() => this.tone(880, 0.14, 'triangle', 0.11), 55);
-    this.haptic([6, 16, 10]);
+    hapticService.trigger('success');
   }
 
   public playGameOver(): void {
     this.tone(310, 0.16, 'triangle', 0.12, 165);
     window.setTimeout(() => this.tone(190, 0.24, 'sine', 0.11, 105), 110);
-    this.haptic([18, 40, 26]);
+    hapticService.trigger('gameover');
   }
 
   public playSwipe(): void {
     this.tone(320, 0.06, 'sine', 0.05, 510);
-    this.haptic(5);
+    hapticService.trigger('tap');
   }
 
   public dispose(): void {

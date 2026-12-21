@@ -1,20 +1,31 @@
 /**
  * Rate-Limited Tactile Haptic Pattern Engine (ARCH-HAPTIC-ENGINE)
- * Centralizes distinct vibration patterns with a 35ms cooldown guard
- * so rapid interactions never queue sluggishly on mobile devices.
+ * Feature-detected navigator.vibrate wrapper with 10-25ms crisp pulses
+ * and a cooldown guard so rapid touch interactions never queue sluggishly.
  */
 
-export type HapticPattern = 'tap' | 'pop' | 'success' | 'rubberBand' | 'ignite';
+export type HapticPattern =
+  | 'tap'
+  | 'score'
+  | 'combo'
+  | 'pop'
+  | 'success'
+  | 'rubberBand'
+  | 'ignite'
+  | 'gameover';
 
 const PATTERNS: Record<HapticPattern, number | number[]> = {
-  tap: 6,
-  pop: [8, 18, 10],
-  success: [10, 24, 14],
-  rubberBand: [10, 14, 6],
-  ignite: [14, 16, 26],
+  tap: 10,
+  score: 12,
+  combo: 18,
+  pop: 14,
+  success: [12, 18, 22],
+  rubberBand: [10, 14, 10],
+  ignite: [14, 16, 25],
+  gameover: [22, 26, 25],
 };
 
-const COOLDOWN_MS = 35;
+const COOLDOWN_MS = 32;
 
 class HapticService {
   private enabled = true;
@@ -28,21 +39,23 @@ class HapticService {
     return this.enabled;
   }
 
+  public isSupported(): boolean {
+    return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  }
+
   public trigger(pattern: HapticPattern): void {
     this.vibrateRaw(PATTERNS[pattern]);
   }
 
-  public vibrateRaw(pattern: number | number[] = 8): void {
-    if (!this.enabled) return;
+  public vibrateRaw(pattern: number | number[] = 10): void {
+    if (!this.enabled || !this.isSupported()) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (now - this.lastFireTs < COOLDOWN_MS) return;
     this.lastFireTs = now;
     try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(pattern);
-      }
+      navigator.vibrate(pattern);
     } catch {
-      // ignore unsupported environments
+      // ignore unsupported environments / permission blocks
     }
   }
 }

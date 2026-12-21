@@ -231,8 +231,9 @@ export default function App() {
     document.documentElement.dataset.glassQuality = settings.glassQuality;
   }, [settings.glassQuality]);
 
-  // Sync audio & haptics live with Settings
+  // Sync audio & haptics live with Settings and unlock Web Audio on first user gesture
   useEffect(() => {
+    soundService.bindUnlockListeners();
     soundService.configure(settings.soundEnabled, settings.soundVolume, settings.hapticsEnabled);
   }, [settings.soundEnabled, settings.soundVolume, settings.hapticsEnabled]);
 
@@ -326,6 +327,7 @@ export default function App() {
         if (score > current) {
           const updated = { ...prev, [gameId]: score };
           storageService.setBestScore(gameId, score);
+          if (isGameOver) storageService.flushNow();
           return updated;
         }
         return prev;
@@ -492,7 +494,12 @@ export default function App() {
         posterVariant: payload.posterVariant,
         title: payload.title,
         caption: payload.caption,
-        hint: payload.engineId === 'asphalt-apex' ? 'نگه دار تا دریفت بزنی' : 'ضربه بزن و امتیاز بگیر',
+        hint:
+          payload.engineId === 'spark-bounce'
+            ? 'بکش یا ضربه بزن'
+            : payload.engineId === 'flux-pop'
+              ? 'هم‌رنگ حلقه رو بترکون'
+              : 'ضربه بزن و امتیاز بگیر',
         category: payload.category,
         creatorHandle: user.handle,
         creatorName: user.displayName,

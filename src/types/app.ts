@@ -1,4 +1,4 @@
-export type EngineId = 'asphalt-apex' | 'pocket-grid' | 'studio-stack' | 'rooftop-hop' | 'custom-html';
+export type EngineId = 'spark-bounce' | 'flux-pop' | 'pocket-grid' | 'studio-stack' | 'rooftop-hop' | 'custom-html';
 
 export type AppTab = 'feed' | 'explore' | 'drafts' | 'profile';
 
@@ -198,5 +198,6 @@ export interface TweakableMiniGameEngine {
   updateConfig(config: GameConfig): void;
   resize(width: number, height: number): void;
   triggerPrimaryDown(x: number, y: number): void;
+  triggerPrimaryMove?(x: number, y: number): void;
   triggerPrimaryUp(): void;
 }

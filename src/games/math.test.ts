@@ -4,7 +4,8 @@ import {
   applyVariableJumpCut,
   clampDt,
   computeAirBonus,
-  computeDriftCombo,
+  computeFluxChainScore,
+  computePaddleX,
   computePocketWaveParams,
   computeStackSlice,
 } from './math';
@@ -33,10 +34,16 @@ test('computeStackSlice flags miss when completely off base', () => {
   assert.equal(res.overlap, 0);
 });
 
-test('computeDriftCombo scales up to x4 cleanly', () => {
-  assert.equal(computeDriftCombo(0.2, false), 1);
-  assert.equal(computeDriftCombo(1.1, true), 3);
-  assert.equal(computeDriftCombo(4.5, true, true), 4);
+test('computePaddleX clamps paddle safely inside stage margins', () => {
+  assert.equal(computePaddleX(0, 100, 360, 10), 60);
+  assert.equal(computePaddleX(400, 100, 360, 10), 300);
+  assert.equal(computePaddleX(180, 100, 360, 10), 180);
+});
+
+test('computeFluxChainScore rewards longer chains and double points', () => {
+  assert.equal(computeFluxChainScore(1, false), 1);
+  assert.equal(computeFluxChainScore(3, false), 4);
+  assert.equal(computeFluxChainScore(4, true), 10);
 });
 
 test('computePocketWaveParams increases active tiles and tightens timing', () => {

@@ -46,17 +46,17 @@ export function PlaylistsDrawer({
   const collages = [
     {
       id: 'col-day',
-      title: 'مسابقه‌ای و رفلکس',
+      title: 'آرکید و رفلکس',
       count: 4,
-      variants: ['asphalt-daylight', 'stack-paper', 'rally-midnight', 'stack-matcha'],
-      firstGameId: 'game-asphalt-1',
+      variants: ['spark-neon', 'stack-paper', 'spark-crimson', 'stack-matcha'],
+      firstGameId: 'game-spark-1',
     },
     {
       id: 'col-vibe',
       title: 'پازل و غروب',
       count: 4,
-      variants: ['pocket-lavender', 'hop-golden', 'pocket-blueprint', 'hop-clay'],
-      firstGameId: 'game-pocket-1',
+      variants: ['flux-aurora', 'hop-golden', 'pocket-lavender', 'hop-clay'],
+      firstGameId: 'game-flux-1',
     },
   ];
 
@@ -231,7 +231,7 @@ export function PlaylistsDrawer({
                 <ChevronLeftIcon size={15} />
               </button>
               <div className="mt-3 text-center text-[10.5px] text-white/35 tabular-nums">
-                {toPersianDigits(games.length)} بازی فعال · v3.0.0
+                {toPersianDigits(games.length)} بازی فعال · v3.9.0
               </div>
             </div>
           </motion.aside>

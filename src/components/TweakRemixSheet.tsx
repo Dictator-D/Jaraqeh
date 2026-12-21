@@ -95,10 +95,21 @@ export function TweakRemixSheet({ open, game, springEnabled, onClose, onSaveRemi
               <canvas
                 ref={canvasRef}
                 onPointerDown={(e) => {
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
                   const r = e.currentTarget.getBoundingClientRect();
                   engineRef.current?.triggerPrimaryDown(e.clientX - r.left, e.clientY - r.top);
                 }}
+                onPointerMove={(e) => {
+                  if (!engineRef.current?.triggerPrimaryMove) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  engineRef.current.triggerPrimaryMove(e.clientX - r.left, e.clientY - r.top);
+                }}
                 onPointerUp={() => engineRef.current?.triggerPrimaryUp()}
+                onPointerCancel={() => engineRef.current?.triggerPrimaryUp()}
                 className="block h-full w-full touch-none cursor-pointer"
               />
             </ErrorBoundary>

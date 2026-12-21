@@ -60,10 +60,16 @@ export function computeStackSlice(
   };
 }
 
-export function computeDriftCombo(driftTime: number, nearApex: boolean, fastCombo = false): number {
-  const step = fastCombo ? 0.65 : 0.95;
-  const base = 1 + Math.floor(driftTime / step);
-  return Math.max(1, Math.min(4, base + (nearApex ? 1 : 0)));
+export function computePaddleX(targetX: number, paddleWidth: number, stageWidth: number, margin = 10): number {
+  const half = paddleWidth * 0.5;
+  const minX = margin + half;
+  const maxX = Math.max(minX, stageWidth - margin - half);
+  return Math.max(minX, Math.min(maxX, targetX));
+}
+
+export function computeFluxChainScore(chainCount: number, doublePoints = false): number {
+  const base = Math.max(1, chainCount) * (doublePoints ? 2 : 1);
+  return base + (chainCount >= 3 ? Math.floor(chainCount / 2) : 0);
 }
 
 export function computePocketWaveParams(level: number, speed = 1, difficulty = 1) {

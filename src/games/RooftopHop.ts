@@ -30,8 +30,6 @@ interface PooledBonus {
   life: number;
 }
 
-const FIXED_STEP = 1 / 60;
-const MAX_CATCHUP = 4;
 const MAX_PARTICLES = 64;
 const MAX_OBSTACLES = 12;
 
@@ -51,7 +49,6 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
   private dpr = 1;
   private paused = false;
   private destroyed = false;
-  private accumulator = 0;
   private bgDirty = true;
 
   private status: 'playing' | 'gameover' = 'playing';
@@ -201,7 +198,6 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
     this.spawnTimer = 1.45;
     this.scoreAccum = 0;
     this.elapsed = 0;
-    this.accumulator = 0;
 
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.dust[i].active = false;
@@ -218,16 +214,8 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
 
   private onFrame = (_now: number, rawDt: number): void => {
     if (this.destroyed || this.paused) return;
-    this.accumulator += clampDt(rawDt);
-    let steps = 0;
-    while (this.accumulator >= FIXED_STEP && steps < MAX_CATCHUP) {
-      this.stepPhysics(FIXED_STEP);
-      this.accumulator -= FIXED_STEP;
-      steps += 1;
-    }
-    if (steps === MAX_CATCHUP) this.accumulator = 0;
-    const alpha = Math.min(1, Math.max(0, this.accumulator / FIXED_STEP));
-    this.render(alpha);
+    this.stepPhysics(clampDt(rawDt));
+    this.render(1);
   };
 
   public start(): void {
@@ -257,7 +245,6 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
   public resume(): void {
     if (!this.paused || this.destroyed) return;
     this.paused = false;
-    this.accumulator = 0;
     if (!this.unregisterTask) {
       this.unregisterTask = frameScheduler.registerTask(this.taskId, 'simulation', this.onFrame);
     }

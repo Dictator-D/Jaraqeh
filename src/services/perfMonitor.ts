@@ -1,7 +1,8 @@
 /**
- * Zero-Overhead Lock-Free Performance Telemetry & Adaptive Thermal Governor
+ * Zero-Overhead Lock-Free Adaptive Performance Telemetry & Thermal Governor
  * (ARCH-TELEMETRY-RING + ARCH-ADAPTIVE-THERMAL)
- * Uses pre-allocated Float32Array(120) ring buffer. Zero timers or loops when disabled.
+ * Adapts dropped-frame, spike, and thermal thresholds dynamically to the
+ * user's real display refresh rate (60Hz, 90Hz, 120Hz, 144Hz+).
  */
 
 export interface LagSpikeEntry {
@@ -18,6 +19,8 @@ export interface PerfSnapshot {
   fps: number;
   avgFps: number;
   onePercentLowFps: number;
+  detectedRefreshHz: number;
+  targetFrameMs: number;
   lastFrameMs: number;
   avgFrameMs: number;
   p95FrameMs: number;
@@ -41,14 +44,28 @@ export interface PerfSnapshot {
 
 const BUFFER_SIZE = 120;
 const MAX_SPIKES = 14;
-const THERMAL_THRESHOLD_FPS = 42;
 const THERMAL_TRIGGER_MS = 2500;
 const BASE_DPR_CAP = 1.5;
 const ADAPTIVE_DPR_CAP = 1.15;
+const REFRESH_BUCKETS = [60, 75, 90, 120, 144, 165, 240];
+
+function snapRefreshHz(rawHz: number): number {
+  let closest = 60;
+  let bestDiff = Infinity;
+  for (let i = 0; i < REFRESH_BUCKETS.length; i++) {
+    const bucket = REFRESH_BUCKETS[i];
+    const diff = Math.abs(bucket - rawHz);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      closest = bucket;
+    }
+  }
+  return closest;
+}
 
 function inferHint(contextLabel: string, kind: 'frame' | 'transition' | 'thermal'): string {
   if (kind === 'thermal') {
-    return 'کاهش خودکار وضوح رندر و ذرات تزئینی برای پایداری ۶۰ فریم';
+    return 'کاهش خودکار وضوح رندر و ذرات تزئینی برای پایداری نرخ نوسازی نمایشگر';
   }
   if (kind === 'transition') {
     return 'بررسی لایه شیشه‌ای یا حجم کامپوننت‌های تب مقصد';
@@ -84,6 +101,12 @@ class PerfMonitor {
   private sortScratch = new Float32Array(BUFFER_SIZE);
   private getTaskCount: () => number = () => 0;
 
+  // Dynamic Display Refresh Rate Estimator
+  private detectedRefreshHz = 60;
+  private minHealthyDtMs = 16.6;
+  private fastSampleCount = 0;
+  private fastSampleSum = 0;
+
   // Spike ring log
   private spikes: LagSpikeEntry[] = [];
   private nextSpikeId = 1;
@@ -105,6 +128,14 @@ class PerfMonitor {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public getDetectedRefreshHz(): number {
+    return this.detectedRefreshHz;
+  }
+
+  public getTargetFrameMs(): number {
+    return 1000 / this.detectedRefreshHz;
   }
 
   public setActiveContext(key: string, persianLabel?: string): void {
@@ -161,9 +192,40 @@ class PerfMonitor {
     }
   }
 
+  private updateRefreshEstimate(dtMs: number): void {
+    // Only consider realistic display cadence intervals (3.5ms - 18.5ms)
+    if (dtMs < 3.5 || dtMs > 18.5) return;
+
+    if (dtMs < this.minHealthyDtMs * 1.18 || this.fastSampleCount === 0) {
+      if (dtMs < this.minHealthyDtMs) {
+        this.minHealthyDtMs = dtMs;
+      }
+      this.fastSampleSum += dtMs;
+      this.fastSampleCount += 1;
+
+      if (this.fastSampleCount >= 18) {
+        const avgFastDt = this.fastSampleSum / this.fastSampleCount;
+        const estHz = snapRefreshHz(1000 / Math.max(4, avgFastDt));
+        if (estHz > this.detectedRefreshHz) {
+          this.detectedRefreshHz = estHz;
+        }
+        this.fastSampleSum = 0;
+        this.fastSampleCount = 0;
+      }
+    }
+  }
+
   public recordFrameDelta(dtMs: number): void {
+    // Always refine refresh rate lightly even before spikes trigger
     if (!this.enabled) return;
     if (dtMs <= 0 || dtMs > 500) return;
+
+    this.updateRefreshEstimate(dtMs);
+
+    const targetMs = this.getTargetFrameMs();
+    const dropThresholdMs = Math.max(targetMs * 1.48, targetMs + 4.5);
+    const spikeThresholdMs = Math.max(targetMs * 1.85, targetMs + 8.5);
+    const thermalThresholdFps = this.detectedRefreshHz * 0.7;
 
     this.lastFrameMs = dtMs;
     if (dtMs > this.maxFrameMs) this.maxFrameMs = dtMs;
@@ -171,22 +233,23 @@ class PerfMonitor {
     this.frameDeltas[this.writeCursor] = dtMs;
     this.writeCursor = (this.writeCursor + 1) % BUFFER_SIZE;
     if (this.sampleCount < BUFFER_SIZE) this.sampleCount += 1;
-    if (dtMs > 24) this.droppedFrames += 1;
-    if (dtMs > 28) {
+    if (dtMs > dropThresholdMs) this.droppedFrames += 1;
+    if (dtMs > spikeThresholdMs) {
       this.pushSpike('frame', dtMs);
     }
 
-    // Adaptive Thermal Governor check
+    // Adaptive Thermal Governor check relative to display's real refresh rate
     this.rollingWindowSum += dtMs;
     this.rollingWindowCount += 1;
-    if (this.rollingWindowCount >= 15) {
+    const windowSize = this.detectedRefreshHz >= 90 ? 24 : 15;
+    if (this.rollingWindowCount >= windowSize) {
       const avgDt = this.rollingWindowSum / this.rollingWindowCount;
-      const rollingFps = avgDt > 0 ? 1000 / avgDt : 60;
+      const rollingFps = avgDt > 0 ? 1000 / avgDt : this.detectedRefreshHz;
       const windowDuration = this.rollingWindowSum;
       this.rollingWindowSum = 0;
       this.rollingWindowCount = 0;
 
-      if (rollingFps < THERMAL_THRESHOLD_FPS) {
+      if (rollingFps < thermalThresholdFps) {
         this.lowFpsAccumMs += windowDuration;
         if (this.thermalState === 'full' && this.lowFpsAccumMs >= THERMAL_TRIGGER_MS) {
           this.thermalState = 'adaptive';
@@ -218,7 +281,8 @@ class PerfMonitor {
       const elapsed = Math.max(0, performance.now() - start);
       this.lastTabSwitchMs = elapsed;
       this.tabSwitchStarts.delete(tab);
-      if (elapsed > 45) {
+      const transitionLimit = Math.max(36, this.getTargetFrameMs() * 2.8);
+      if (elapsed > transitionLimit) {
         this.pushSpike('transition', elapsed, `سوییچ تب ${this.activeContextLabel}`);
       }
     }
@@ -229,7 +293,7 @@ class PerfMonitor {
     this.writeCursor = 0;
     this.sampleCount = 0;
     this.droppedFrames = 0;
-    this.lastFrameMs = 16.6;
+    this.lastFrameMs = this.getTargetFrameMs();
     this.maxFrameMs = 0;
     this.lastCanvasDrawMs = 0;
     this.canvasDrawSum = 0;
@@ -244,6 +308,7 @@ class PerfMonitor {
   }
 
   public getSnapshot(): PerfSnapshot {
+    const targetMs = this.getTargetFrameMs();
     const count = this.sampleCount;
     let sum = 0;
     for (let i = 0; i < count; i++) {
@@ -252,12 +317,12 @@ class PerfMonitor {
       this.sortScratch[i] = val;
     }
 
-    const avgFrameMs = count > 0 ? sum / count : 16.6;
-    const avgFps = count > 0 && avgFrameMs > 0 ? Math.min(120, Math.round(1000 / avgFrameMs)) : 60;
-    const instantFps = this.lastFrameMs > 0 ? Math.min(120, Math.round(1000 / this.lastFrameMs)) : 60;
+    const avgFrameMs = count > 0 ? sum / count : targetMs;
+    const avgFps = count > 0 && avgFrameMs > 0 ? Math.min(240, Math.round(1000 / avgFrameMs)) : this.detectedRefreshHz;
+    const instantFps = this.lastFrameMs > 0 ? Math.min(240, Math.round(1000 / this.lastFrameMs)) : this.detectedRefreshHz;
 
     let p95FrameMs = 0;
-    let onePercentLowFps = 60;
+    let onePercentLowFps = this.detectedRefreshHz;
     if (count > 0) {
       const slice = this.sortScratch.subarray(0, count);
       slice.sort();
@@ -265,10 +330,9 @@ class PerfMonitor {
       p95FrameMs = slice[idx95];
       const idx99 = Math.min(count - 1, Math.floor(count * 0.99));
       const p99Ms = slice[idx99];
-      onePercentLowFps = p99Ms > 0 ? Math.min(120, Math.round(1000 / p99Ms)) : 60;
+      onePercentLowFps = p99Ms > 0 ? Math.min(240, Math.round(1000 / p99Ms)) : this.detectedRefreshHz;
     }
 
-    // Identify top lag culprit context
     let topCulprit: string | null = null;
     if (this.spikes.length > 0) {
       const tally = new Map<string, number>();
@@ -297,6 +361,8 @@ class PerfMonitor {
       fps: instantFps,
       avgFps,
       onePercentLowFps,
+      detectedRefreshHz: this.detectedRefreshHz,
+      targetFrameMs: Number(targetMs.toFixed(2)),
       lastFrameMs: Number(this.lastFrameMs.toFixed(1)),
       avgFrameMs: Number(avgFrameMs.toFixed(2)),
       p95FrameMs: Number(p95FrameMs.toFixed(2)),
@@ -325,7 +391,8 @@ class PerfMonitor {
   public formatDiagnosticReport(): string {
     const s = this.getSnapshot();
     const lines = [
-      'jaraqeh Performance Diagnostic Report',
+      'jaraqeh Performance Diagnostic Report (V3.9)',
+      `Display Target: ${s.detectedRefreshHz}Hz (${s.targetFrameMs}ms)`,
       `Active Context: ${s.activeContextLabel} (${s.activeContext}) | rAF Tasks: ${s.activeTaskCount}`,
       `Instant FPS: ${s.fps} | Avg FPS: ${s.avgFps} | 1% Low: ${s.onePercentLowFps}`,
       `Frame Time: last=${s.lastFrameMs}ms avg=${s.avgFrameMs}ms p95=${s.p95FrameMs}ms max=${s.maxFrameMs}ms | Drops: ${s.droppedFrames}`,

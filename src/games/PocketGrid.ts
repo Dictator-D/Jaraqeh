@@ -24,8 +24,6 @@ interface PooledRipple {
   color: string;
 }
 
-const FIXED_STEP = 1 / 60;
-const MAX_CATCHUP = 4;
 const MAX_PARTICLES = 64;
 
 export class PocketGridEngine implements TweakableMiniGameEngine {
@@ -44,7 +42,6 @@ export class PocketGridEngine implements TweakableMiniGameEngine {
   private dpr = 1;
   private paused = false;
   private destroyed = false;
-  private accumulator = 0;
   private bgDirty = true;
 
   private status: 'playing' | 'gameover' = 'playing';
@@ -143,7 +140,6 @@ export class PocketGridEngine implements TweakableMiniGameEngine {
     this.tapsInLevel = 0;
     this.callout = '';
     this.calloutTimer = 0;
-    this.accumulator = 0;
     this.spawnTimer = 0.25;
     this.gridSize = this.config.gridSize ?? 4;
 
@@ -222,14 +218,7 @@ export class PocketGridEngine implements TweakableMiniGameEngine {
 
   private onFrame = (_now: number, rawDt: number): void => {
     if (this.destroyed || this.paused) return;
-    this.accumulator += clampDt(rawDt);
-    let steps = 0;
-    while (this.accumulator >= FIXED_STEP && steps < MAX_CATCHUP) {
-      this.stepPhysics(FIXED_STEP);
-      this.accumulator -= FIXED_STEP;
-      steps += 1;
-    }
-    if (steps === MAX_CATCHUP) this.accumulator = 0;
+    this.stepPhysics(clampDt(rawDt));
     this.render();
   };
 
@@ -260,7 +249,6 @@ export class PocketGridEngine implements TweakableMiniGameEngine {
   public resume(): void {
     if (!this.paused || this.destroyed) return;
     this.paused = false;
-    this.accumulator = 0;
     if (!this.unregisterTask) {
       this.unregisterTask = frameScheduler.registerTask(this.taskId, 'simulation', this.onFrame);
     }

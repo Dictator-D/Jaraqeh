@@ -403,11 +403,15 @@ export const SettingsView = memo(function SettingsView({
               {/* Live Compact Metric Tiles */}
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-2xl bg-white/[0.05] p-2.5 text-center">
-                  <div className="text-[10px] text-white/50">فریم لحظه‌ای</div>
+                  <div className="text-[10px] text-white/50">فریم لحظه‌ای ({diag.detectedRefreshHz}Hz)</div>
                   <div
                     dir="ltr"
                     className={`mt-0.5 text-[15px] font-extrabold tabular-nums ${
-                      diag.fps >= 55 ? 'text-[#30D158]' : diag.fps >= 35 ? 'text-[#FF9F0A]' : 'text-[#FF375F]'
+                      diag.fps >= diag.detectedRefreshHz * 0.88
+                        ? 'text-[#30D158]'
+                        : diag.fps >= diag.detectedRefreshHz * 0.58
+                          ? 'text-[#FF9F0A]'
+                          : 'text-[#FF375F]'
                     }`}
                   >
                     {diag.fps}

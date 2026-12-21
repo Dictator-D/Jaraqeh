@@ -224,11 +224,29 @@ export function FeedGameCard({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     setHintDismissed(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     engineRef.current?.triggerPrimaryDown(e.clientX - rect.left, e.clientY - rect.top);
   };
 
-  const handlePointerUp = () => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!engineRef.current?.triggerPrimaryMove) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    engineRef.current.triggerPrimaryMove(e.clientX - rect.left, e.clientY - rect.top);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
     engineRef.current?.triggerPrimaryUp();
   };
 
@@ -273,9 +291,9 @@ export function FeedGameCard({
           <canvas
             ref={canvasRef}
             onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            onPointerLeave={handlePointerUp}
             className="block h-full w-full touch-none select-none cursor-pointer"
             data-testid="game-canvas"
           />
@@ -495,8 +513,11 @@ export function FeedGameCard({
         </div>
       </div>
 
-      {/* Creator Row (Clear above Floating Dock) */}
-      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-[90px] pt-0.5">
+      {/* Creator Row (Clear above Floating Dock + safe area) */}
+      <div
+        className="flex shrink-0 items-center justify-between gap-3 px-4 pt-0.5"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 90px)' }}
+      >
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="relative shrink-0">
             <button

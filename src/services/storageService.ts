@@ -26,7 +26,7 @@ import {
  * - Immediately flushes dirty keys on pagehide / visibilitychange so zero data is lost.
  */
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const META_KEY = 'jaraqeh_schema_version';
 
 const KEYS = {
@@ -47,7 +47,8 @@ const KEYS = {
 type StorageKey = (typeof KEYS)[keyof typeof KEYS];
 
 const DEFAULT_BEST_SCORES: Record<string, number> = {
-  'game-asphalt-1': 24,
+  'game-spark-1': 0,
+  'game-flux-1': 0,
   'game-pocket-1': 18,
   'game-stack-1': 12,
   'game-hop-1': 16,
@@ -56,9 +57,9 @@ const DEFAULT_BEST_SCORES: Record<string, number> = {
 const DEFAULT_HISTORY: HistoryEntry[] = [
   {
     id: 'hist-1',
-    gameId: 'game-asphalt-1',
-    title: 'رالی آسفالت',
-    posterVariant: 'asphalt-daylight',
+    gameId: 'game-spark-1',
+    title: 'توپ جرقه',
+    posterVariant: 'spark-neon',
     score: 24,
     best: 24,
     playedAt: Date.now() - 3600000 * 2,
@@ -115,7 +116,10 @@ class WriteBehindStorageService {
 
     this.cache.set(KEYS.bestScores, readJsonSafe(KEYS.bestScores, { ...DEFAULT_BEST_SCORES }));
     this.cache.set(KEYS.likedIds, readJsonSafe(KEYS.likedIds, ['game-stack-1']));
-    this.cache.set(KEYS.bookmarkedIds, readJsonSafe(KEYS.bookmarkedIds, ['game-asphalt-1']));
+    this.cache.set(
+      KEYS.bookmarkedIds,
+      readJsonSafe(KEYS.bookmarkedIds, ['game-spark-1']).filter((id) => id !== 'game-asphalt-1')
+    );
     this.cache.set(KEYS.followedHandles, readJsonSafe(KEYS.followedHandles, ['amir_dev', 'kian_ux']));
     this.cache.set(KEYS.settings, {
       ...INITIAL_SETTINGS,
@@ -125,9 +129,20 @@ class WriteBehindStorageService {
       ...INITIAL_USER,
       ...readJsonSafe<Partial<UserProfile>>(KEYS.user, {}),
     });
-    this.cache.set(KEYS.drafts, readJsonSafe<DraftItem[]>(KEYS.drafts, [...INITIAL_DRAFTS]));
-    this.cache.set(KEYS.customGames, readJsonSafe<GameItem[]>(KEYS.customGames, []));
-    this.cache.set(KEYS.history, readJsonSafe<HistoryEntry[]>(KEYS.history, [...DEFAULT_HISTORY]));
+    const rawDrafts = readJsonSafe<DraftItem[]>(KEYS.drafts, [...INITIAL_DRAFTS]);
+    const cleanDrafts = rawDrafts.filter((d) => (d.engineId as string) !== 'asphalt-apex');
+    this.cache.set(KEYS.drafts, cleanDrafts.length > 0 ? cleanDrafts : [...INITIAL_DRAFTS]);
+    const rawCustomGames = readJsonSafe<GameItem[]>(KEYS.customGames, []);
+    this.cache.set(
+      KEYS.customGames,
+      rawCustomGames.filter((g) => (g.engineId as string) !== 'asphalt-apex')
+    );
+    this.cache.set(
+      KEYS.history,
+      readJsonSafe<HistoryEntry[]>(KEYS.history, [...DEFAULT_HISTORY]).filter(
+        (h) => h.gameId !== 'game-asphalt-1' && h.gameId !== 'game-asphalt-night'
+      )
+    );
     this.cache.set(KEYS.comments, readJsonSafe<Record<string, CommentItem[]>>(KEYS.comments, { ...INITIAL_COMMENTS }));
     this.cache.set(KEYS.blocked, readJsonSafe<BlockedAccount[]>(KEYS.blocked, [...INITIAL_BLOCKED]));
     this.cache.set(KEYS.quests, readJsonSafe<QuestItem[]>(KEYS.quests, [...INITIAL_QUESTS]));
@@ -225,7 +240,7 @@ class WriteBehindStorageService {
   }
 
   public getBookmarkedIds(): string[] {
-    return this.get<string[]>(KEYS.bookmarkedIds, ['game-asphalt-1']);
+    return this.get<string[]>(KEYS.bookmarkedIds, ['game-spark-1']);
   }
   public setBookmarkedIds(ids: string[]): void {
     this.set(KEYS.bookmarkedIds, ids);

@@ -8,48 +8,72 @@ interface PosterProps {
 
 export const GamePosterArtwork = memo(function GamePosterArtwork({ variant, className = '' }: PosterProps) {
   switch (variant) {
-    case 'asphalt-daylight':
+    case 'spark-neon':
       return (
         <svg viewBox="0 0 240 320" className={`w-full h-full object-cover ${className}`} preserveAspectRatio="xMidYMid slice">
-          <rect width="240" height="320" fill="#EFECE4" />
-          <circle cx="38" cy="70" r="24" fill="#5E8C61" />
-          <circle cx="32" cy="64" r="14" fill="#7BA87D" />
-          <circle cx="206" cy="212" r="28" fill="#5E8C61" />
-          <circle cx="198" cy="204" r="16" fill="#7BA87D" />
-          <path d="M56 330 Q62 210 132 150 T168 -10" stroke="#E11D48" strokeWidth="92" fill="none" />
-          <path d="M56 330 Q62 210 132 150 T168 -10" stroke="#FFFFFF" strokeWidth="92" strokeDasharray="24 24" fill="none" />
-          <path d="M56 330 Q62 210 132 150 T168 -10" stroke="#2B2D31" strokeWidth="76" fill="none" />
-          <path d="M56 330 Q62 210 132 150 T168 -10" stroke="rgba(255,255,255,0.28)" strokeWidth="3" strokeDasharray="12 16" fill="none" />
-          <g transform="translate(120 185) rotate(28)">
-            <rect x="-15" y="-26" width="32" height="54" rx="9" fill="rgba(0,0,0,0.28)" transform="translate(5 5)" />
-            <rect x="-16" y="-28" width="32" height="56" rx="9" fill="#FFFFFF" />
-            <rect x="-5" y="-28" width="10" height="56" fill="#E11D48" />
-            <rect x="-12" y="-12" width="24" height="15" rx="4" fill="#1E293B" />
-            <rect x="-11" y="10" width="22" height="8" rx="3" fill="#1E293B" />
-            <rect x="-17" y="21" width="34" height="5" rx="2" fill="#18181B" />
-          </g>
-          <circle cx="96" cy="222" r="10" fill="rgba(255,255,255,0.65)" />
-          <circle cx="86" cy="236" r="14" fill="rgba(255,255,255,0.45)" />
+          <defs>
+            <linearGradient id="spBg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#141622" />
+              <stop offset="100%" stopColor="#09090D" />
+            </linearGradient>
+          </defs>
+          <rect width="240" height="320" fill="url(#spBg)" />
+          <path d="M0 64H240M0 128H240M0 192H240M0 256H240M60 0V320M120 0V320M180 0V320" stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
+          <rect x="22" y="54" width="44" height="18" rx="6" fill="#FF375F" />
+          <rect x="74" y="54" width="44" height="18" rx="6" fill="#FFD60A" />
+          <rect x="126" y="54" width="44" height="18" rx="6" fill="#FF9F0A" />
+          <rect x="178" y="54" width="40" height="18" rx="6" fill="#30D158" />
+          <rect x="22" y="80" width="44" height="18" rx="6" fill="#0A84FF" />
+          <rect x="126" y="80" width="44" height="18" rx="6" fill="#FF375F" />
+          <rect x="178" y="80" width="40" height="18" rx="6" fill="#FFD60A" />
+          <circle cx="96" cy="140" r="8" fill="#FF375F" opacity="0.28" />
+          <circle cx="110" cy="176" r="10" fill="#FF375F" opacity="0.45" />
+          <circle cx="128" cy="212" r="12" fill="#FFFFFF" stroke="#FF375F" strokeWidth="3.5" />
+          <rect x="64" y="258" width="112" height="16" rx="8" fill="#FFFFFF" />
+          <rect x="86" y="263" width="68" height="6" rx="3" fill="#FF375F" />
         </svg>
       );
 
-    case 'rally-midnight':
+    case 'spark-crimson':
       return (
         <svg viewBox="0 0 240 320" className={`w-full h-full object-cover ${className}`} preserveAspectRatio="xMidYMid slice">
-          <rect width="240" height="320" fill="#232830" />
-          <circle cx="195" cy="78" r="22" fill="#2F5241" />
-          <circle cx="34" cy="240" r="26" fill="#2F5241" />
-          <path d="M180 330 Q168 205 106 148 T78 -10" stroke="#F59E0B" strokeWidth="92" fill="none" />
-          <path d="M180 330 Q168 205 106 148 T78 -10" stroke="#E2E8F0" strokeWidth="92" strokeDasharray="22 22" fill="none" />
-          <path d="M180 330 Q168 205 106 148 T78 -10" stroke="#111418" strokeWidth="76" fill="none" />
-          <path d="M180 330 Q168 205 106 148 T78 -10" stroke="rgba(245,158,11,0.4)" strokeWidth="3" strokeDasharray="10 14" fill="none" />
-          <g transform="translate(122 175) rotate(-32)">
-            <rect x="-16" y="-28" width="32" height="56" rx="9" fill="#F8FAFC" />
-            <rect x="-5" y="-28" width="10" height="56" fill="#F59E0B" />
-            <rect x="-12" y="-12" width="24" height="15" rx="4" fill="#0F172A" />
-            <rect x="-10" y="23" width="6" height="3" fill="#EF4444" />
-            <rect x="4" y="23" width="6" height="3" fill="#EF4444" />
-          </g>
+          <rect width="240" height="320" fill="#180E14" />
+          <rect x="24" y="60" width="42" height="18" rx="6" fill="#FF375F" />
+          <rect x="74" y="60" width="42" height="18" rx="6" fill="#FF9F0A" />
+          <rect x="124" y="60" width="42" height="18" rx="6" fill="#FF375F" />
+          <rect x="174" y="60" width="42" height="18" rx="6" fill="#FFD60A" />
+          <rect x="48" y="86" width="44" height="18" rx="6" fill="#0A84FF" />
+          <rect x="148" y="86" width="44" height="18" rx="6" fill="#30D158" />
+          <circle cx="144" cy="174" r="12" fill="#FFD60A" opacity="0.32" />
+          <circle cx="118" cy="208" r="13" fill="#FFFFFF" stroke="#FFD60A" strokeWidth="3.5" />
+          <rect x="66" y="258" width="108" height="16" rx="8" fill="#FFFFFF" />
+          <rect x="88" y="263" width="64" height="6" rx="3" fill="#FFD60A" />
+        </svg>
+      );
+
+    case 'flux-aurora':
+      return (
+        <svg viewBox="0 0 240 320" className={`w-full h-full object-cover ${className}`} preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <radialGradient id="fxBg" cx="50%" cy="45%" r="70%">
+              <stop offset="0%" stopColor="#1B2238" />
+              <stop offset="100%" stopColor="#090B12" />
+            </radialGradient>
+          </defs>
+          <rect width="240" height="320" fill="url(#fxBg)" />
+          <circle cx="120" cy="160" r="88" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="1.5" />
+          <circle cx="120" cy="160" r="54" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1.5" />
+          <circle cx="120" cy="64" r="22" fill="none" stroke="#FF375F" strokeWidth="4" />
+          <circle cx="120" cy="64" r="13" fill="#FF375F" />
+          <circle cx="72" cy="148" r="28" fill="#FF375F" />
+          <circle cx="72" cy="148" r="35" fill="none" stroke="#FFFFFF" strokeOpacity="0.65" strokeWidth="2.5" />
+          <circle cx="62" cy="138" r="7" fill="rgba(255,255,255,0.38)" />
+          <circle cx="164" cy="144" r="24" fill="#0A84FF" opacity="0.85" />
+          <circle cx="155" cy="135" r="6" fill="rgba(255,255,255,0.35)" />
+          <circle cx="114" cy="218" r="30" fill="#30D158" opacity="0.85" />
+          <circle cx="102" cy="206" r="8" fill="rgba(255,255,255,0.35)" />
+          <circle cx="176" cy="236" r="22" fill="#FFD60A" opacity="0.9" />
+          <circle cx="168" cy="228" r="5" fill="rgba(255,255,255,0.4)" />
         </svg>
       );
 

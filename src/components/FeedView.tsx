@@ -277,7 +277,7 @@ export function FeedView({
   }, [stopCoalescedLoop]);
 
   return (
-    <div onWheel={handleWheel} className="flex h-full w-full flex-col bg-black">
+    <div onWheel={handleWheel} className="flex h-full w-full flex-col bg-black overscroll-y-none">
       {/* Top Header (54px, exact spec) — also serves as non-game vertical swipe zone */}
       <header
         onPointerDown={handleChromePointerDown}

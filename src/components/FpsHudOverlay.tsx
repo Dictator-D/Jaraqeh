@@ -17,7 +17,8 @@ export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible:
     const paint = () => {
       const snap = perfMonitor.getSnapshot();
       const fps = snap.fps;
-      const color = fps >= 55 ? '#30D158' : fps >= 35 ? '#FF9F0A' : '#FF375F';
+      const target = snap.detectedRefreshHz;
+      const color = fps >= target * 0.88 ? '#30D158' : fps >= target * 0.58 ? '#FF9F0A' : '#FF375F';
 
       if (fpsValRef.current) {
         fpsValRef.current.textContent = `${fps} FPS`;
@@ -30,7 +31,7 @@ export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible:
         msValRef.current.textContent = `${snap.lastFrameMs.toFixed(1)}ms`;
       }
       if (ctxValRef.current) {
-        ctxValRef.current.textContent = snap.activeContextLabel;
+        ctxValRef.current.textContent = `${snap.activeContextLabel} · ${target}Hz`;
       }
     };
 
