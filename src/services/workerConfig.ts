@@ -4,9 +4,12 @@
  */
 const WORKER_URL_STORAGE_KEY = 'jaraqeh_worker_url_v1';
 
-// Can be injected at build time via VITE_JARAQEH_API_URL (e.g. https://jaraqeh-api.<user>.workers.dev)
+export const DEFAULT_WORKER_URL = 'https://jaraqeh-api.hh09981960321.workers.dev';
+
+// Can be overridden at build time via VITE_JARAQEH_API_URL
 const BUILD_TIME_WORKER_URL = (
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_JARAQEH_API_URL ?? ''
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_JARAQEH_API_URL ??
+  DEFAULT_WORKER_URL
 )
   .trim()
   .replace(/\/+$/, '');
