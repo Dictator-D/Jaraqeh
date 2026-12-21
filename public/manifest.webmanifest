@@ -1,7 +1,7 @@
 {
   "name": "jaraqeh — جرقه",
   "short_name": "جرقه",
-  "description": "پلتفرم مینی‌گیم‌های فوری و اجتماعی با طراحی شیشه مایع و نرخ نوسازی بالا.",
+  "description": "بازی‌های کوتاه لمسی، ریمیکس قوانین و ساخت بازی در استودیو.",
   "lang": "fa",
   "dir": "rtl",
   "id": "/Jaraqeh/",
@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "portrait",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#070709",
+  "theme_color": "#070709",
   "categories": ["games", "entertainment"],
   "icons": [
     {
@@ -24,7 +24,13 @@
       "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

@@ -47,7 +47,7 @@ export const ShareSheet = memo(function ShareSheet({
   const [copiedCode, setCopiedCode] = useState(false);
   const [hasMounted, setHasMounted] = useState(open);
 
-  // Lazy Keep-Alive pre-warm: mount shell once on idle so the first tap opens with zero mount spike
+  // Lazy Keep-Alive pre-warm: mount shell once on idle so every tap opens with zero mount spike
   useEffect(() => {
     if (open && !hasMounted) {
       setHasMounted(true);
@@ -75,25 +75,33 @@ export const ShareSheet = memo(function ShareSheet({
   const shareCode = mode === 'game' && game ? game.challengeCode : 'JRQ-PRO';
   const shareUrl =
     mode === 'game' && game
-      ? `https://jaraqeh.app/g/${game.challengeCode.toLowerCase()}`
-      : `https://jaraqeh.app/@${profile?.handle ?? 'player_jaraqeh'}`;
+      ? `https://dictator-d.github.io/Jaraqeh/?game=${encodeURIComponent(game.challengeCode.toLowerCase())}`
+      : `https://dictator-d.github.io/Jaraqeh/?u=${encodeURIComponent(profile?.handle ?? 'player_jaraqeh')}`;
   const shareText =
     mode === 'game' && game
       ? `بیا توی جرقه بازی «${game.title}» رو با من بزن! کد چالش: ${game.challengeCode}\n${shareUrl}`
       : `پروفایل من توی جرقه (@${profile?.handle ?? 'player_jaraqeh'})\n${shareUrl}`;
 
-  const handleSendFriend = (friendId: string, name: string) => {
-    if (sentIds.includes(friendId)) return;
-    setSentIds((prev) => [...prev, friendId]);
-    soundService.playCopy();
-    onToast(`برای ${name} ارسال شد!`);
+  // Clean toggle: first tap selects/sends, second tap cleanly unselects
+  const handleToggleFriend = (friendId: string, name: string) => {
+    setSentIds((prev) => {
+      const exists = prev.includes(friendId);
+      if (exists) {
+        soundService.playTick();
+        return prev.filter((id) => id !== friendId);
+      }
+      soundService.playCopy();
+      onToast(`برای ${name} ارسال شد`);
+      return [...prev, friendId];
+    });
   };
 
   const handleCopyLink = async () => {
     await copyTextSafe(shareUrl);
     setCopiedLink(true);
     soundService.playCopy();
-    setTimeout(() => setCopiedLink(false), 2000);
+    onToast('لینک کپی شد');
+    window.setTimeout(() => setCopiedLink(false), 1800);
   };
 
   const handleCopyCode = async () => {
@@ -101,7 +109,7 @@ export const ShareSheet = memo(function ShareSheet({
     setCopiedCode(true);
     soundService.playCopy();
     onToast(`کد ${shareCode} کپی شد`);
-    setTimeout(() => setCopiedCode(false), 2000);
+    window.setTimeout(() => setCopiedCode(false), 1800);
   };
 
   const handleSocial = async (platform: string) => {
@@ -137,7 +145,7 @@ export const ShareSheet = memo(function ShareSheet({
             type="button"
             onClick={onClose}
             aria-label="بستن"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/85 will-change-transform cursor-pointer active:scale-90"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/85 will-change-transform cursor-pointer active:scale-90 transition-transform"
           >
             <CloseIcon size={17} />
           </button>
@@ -176,9 +184,9 @@ export const ShareSheet = memo(function ShareSheet({
           )}
         </div>
 
-        {/* Quick Send to Friends */}
-        <div className="mb-2 text-[12px] font-semibold text-white/65">ارسال سریع به دوستان</div>
-        <div className="no-scrollbar mb-5 flex items-start gap-3 overflow-x-auto pb-1">
+        {/* Quick Send to Friends — generous py-3 (12px top/bottom) so green ring is NEVER clipped */}
+        <div className="mb-1 text-[12px] font-semibold text-white/65">ارسال سریع به دوستان</div>
+        <div className="no-scrollbar mb-3 flex items-start gap-3 overflow-x-auto px-1 py-3">
           {QUICK_FRIENDS.map((f) => {
             const sent = sentIds.includes(f.id);
             return (
@@ -186,30 +194,44 @@ export const ShareSheet = memo(function ShareSheet({
                 key={f.id}
                 type="button"
                 whileTap={{ scale: 0.9 }}
-                animate={sent ? { scale: [1, 1.1, 1] } : { scale: 1 }}
+                animate={sent ? { scale: [1, 1.09, 1] } : { scale: 1 }}
                 transition={{
                   type: 'tween',
-                  duration: 0.28,
+                  duration: 0.24,
                   times: [0, 0.45, 1],
                   ease: 'easeOut',
                 }}
-                onClick={() => handleSendFriend(f.id, f.displayName)}
-                className="flex w-[62px] shrink-0 flex-col items-center gap-1.5 will-change-transform cursor-pointer"
+                onClick={() => handleToggleFriend(f.id, f.displayName)}
+                aria-pressed={sent}
+                className="flex w-[64px] shrink-0 flex-col items-center gap-2 will-change-transform cursor-pointer"
               >
-                <div className={`relative rounded-full p-0.5 ${sent ? 'ring-2 ring-[#30D158]' : ''}`}>
+                <div
+                  className={`relative rounded-full p-[3px] transition-colors ${
+                    sent ? 'ring-2 ring-[#30D158]' : 'ring-1 ring-white/10'
+                  }`}
+                >
                   <AvatarArtwork avatarId={f.avatarId} size={48} />
-                  {sent && (
-                    <span className="absolute -bottom-0.5 -left-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#30D158] text-black">
-                      <CheckIcon size={12} />
-                    </span>
-                  )}
+                  <AnimatePresence>
+                    {sent && (
+                      <motion.span
+                        key="sent-badge"
+                        initial={{ scale: 0.5, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.5, opacity: 0 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute -bottom-0.5 -left-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[#121216] bg-[#30D158] text-black will-change-transform"
+                      >
+                        <CheckIcon size={11} />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </div>
                 <span
                   className={`truncate max-w-full text-[11px] font-semibold flex items-center gap-0.5 ${
                     sent ? 'text-[#30D158]' : 'text-white/85'
                   }`}
                 >
-                  {sent ? 'ارسال شد ✓' : f.displayName}
+                  {sent ? 'ارسال شد' : f.displayName}
                   {!sent && f.verified && <VerifiedBadge size={11} />}
                 </span>
               </motion.button>
@@ -238,27 +260,27 @@ export const ShareSheet = memo(function ShareSheet({
           ))}
         </div>
 
-        {/* Bottom Action Pills (zero nested backdrop-filter inside moving sheet) */}
+        {/* Bottom Action Pills with smooth GPU icon-to-check transitions */}
         <div className="flex gap-2.5">
           <button
             type="button"
             onClick={() => void handleCopyLink()}
             className={`relative flex h-[46px] flex-1 items-center justify-center gap-2 overflow-hidden rounded-full text-[13px] font-bold will-change-transform cursor-pointer active:scale-95 transition-transform duration-150 ${
-              copiedLink ? 'bg-[#30D158] text-black' : 'liquid-glass-bright text-[#09090B]'
+              copiedLink ? 'bg-[#30D158] text-[#051409]' : 'liquid-glass-bright text-[#09090B]'
             }`}
           >
             <AnimatePresence mode="sync" initial={false}>
               {copiedLink ? (
                 <motion.span
                   key="copied"
-                  initial={{ scale: 0.78, opacity: 0 }}
+                  initial={{ scale: 0.72, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.78, opacity: 0 }}
-                  transition={{ duration: 0.14 }}
+                  exit={{ scale: 0.72, opacity: 0 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="absolute inset-0 inline-flex items-center justify-center gap-1.5 will-change-transform"
                 >
                   <CheckIcon size={17} />
-                  کپی شد!
+                  کپی شد
                 </motion.span>
               ) : (
                 <motion.span
@@ -266,7 +288,7 @@ export const ShareSheet = memo(function ShareSheet({
                   initial={{ scale: 0.88, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.88, opacity: 0 }}
-                  transition={{ duration: 0.14 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="absolute inset-0 inline-flex items-center justify-center gap-1.5 will-change-transform"
                 >
                   <LinkIcon size={17} />
@@ -279,14 +301,39 @@ export const ShareSheet = memo(function ShareSheet({
           <button
             type="button"
             onClick={() => void handleCopyCode()}
-            className={`glass-static flex h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full text-[12px] font-bold will-change-transform cursor-pointer active:scale-95 transition-transform duration-150 ${
+            className={`glass-static relative flex h-[46px] flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-full text-[12px] font-bold will-change-transform cursor-pointer active:scale-95 transition-transform duration-150 ${
               copiedCode ? 'text-[#30D158]' : 'text-white'
             }`}
           >
-            {copiedCode ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
-            <span dir="ltr" className="tabular-nums">
-              {copiedCode ? 'کپی شد!' : shareCode}
-            </span>
+            <AnimatePresence mode="sync" initial={false}>
+              {copiedCode ? (
+                <motion.span
+                  key="code-copied"
+                  initial={{ scale: 0.76, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.76, opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute inset-0 inline-flex items-center justify-center gap-1.5 will-change-transform"
+                >
+                  <CheckIcon size={15} />
+                  کد کپی شد
+                </motion.span>
+              ) : (
+                <motion.span
+                  key="code-idle"
+                  initial={{ scale: 0.88, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.88, opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute inset-0 inline-flex items-center justify-center gap-1.5 will-change-transform"
+                >
+                  <CopyIcon size={15} />
+                  <span dir="ltr" className="tabular-nums">
+                    {shareCode}
+                  </span>
+                </motion.span>
+              )}
+            </AnimatePresence>
           </button>
         </div>
       </div>

@@ -48,6 +48,27 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
   const [feedSort, setFeedSort] = useState<FeedSort>('for-you');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerClosingHold, setDrawerClosingHold] = useState(false);
+  const drawerCloseTimerRef = useRef<number | null>(null);
+
+  const handleOpenDrawer = useCallback(() => {
+    if (drawerCloseTimerRef.current !== null) {
+      window.clearTimeout(drawerCloseTimerRef.current);
+      drawerCloseTimerRef.current = null;
+    }
+    setDrawerClosingHold(false);
+    setDrawerOpen(true);
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    setDrawerClosingHold(true);
+    if (drawerCloseTimerRef.current !== null) window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      setDrawerClosingHold(false);
+      drawerCloseTimerRef.current = null;
+    }, 260);
+  }, []);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [shareMode, setShareMode] = useState<'game' | 'profile'>('game');
   const [focusExploreSearch, setFocusExploreSearch] = useState(false);
@@ -317,7 +338,7 @@ export default function App() {
   const isAnyOverlayOpen = isBottomSheetOpen || drawerOpen || activeSheet === 'settings';
 
   const isFeedPaused =
-    isAnyOverlayOpen || activeTab !== 'feed' || isPageHidden;
+    isAnyOverlayOpen || drawerClosingHold || activeTab !== 'feed' || isPageHidden;
 
   useEffect(() => {
     if (isAnyOverlayOpen) {
@@ -445,11 +466,13 @@ export default function App() {
 
   const handleSaveRemix = useCallback(
     (baseGame: GameItem, title: string, config: GameConfig) => {
+      const cleanBase = title.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
+      const safeTitle = `${cleanBase || baseGame.title} (ریمیکس)`;
       const id = `remix-${Date.now()}`;
       const newGame: GameItem = {
         ...baseGame,
         id,
-        title,
+        title: safeTitle,
         caption: `ریمیکس‌شده توسط @${user.handle}`,
         creatorHandle: user.handle,
         creatorName: user.displayName,
@@ -821,7 +844,7 @@ export default function App() {
                   }}
                   onOpenDrawer={() => {
                     soundService.playTick();
-                    setDrawerOpen(true);
+                    handleOpenDrawer();
                   }}
                   onOpenSearch={() => {
                     perfMonitor.markTabSwitchStart('explore');
@@ -952,7 +975,7 @@ export default function App() {
         />
 
         {/* Slide-Out Playlists Drawer */}
-        <ErrorBoundary fallbackTitle="فهرست پلی‌لیست‌ها متوقف شد" onRetry={() => setDrawerOpen(false)}>
+        <ErrorBoundary fallbackTitle="فهرست پلی‌لیست‌ها متوقف شد" onRetry={handleCloseDrawer}>
           <PlaylistsDrawer
             open={drawerOpen}
             games={games}
@@ -960,7 +983,7 @@ export default function App() {
             bookmarkedIds={bookmarkedIds}
             historyCount={history.length}
             springEnabled={springEnabled}
-            onClose={() => setDrawerOpen(false)}
+            onClose={handleCloseDrawer}
             onSelectFilter={(filter) => {
               setPlaylistFilter(filter);
               setCurrentIndex(0);

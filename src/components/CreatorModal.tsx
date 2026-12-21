@@ -98,7 +98,7 @@ export function CreatorModal({
               type="button"
               onClick={() => onToggleFollow(creator.handle)}
               className={`mb-4 h-11 w-full rounded-full text-[13.5px] font-bold transition-colors cursor-pointer ${
-                followed ? 'liquid-glass text-white' : 'liquid-glass-bright text-[#09090B]'
+                followed ? 'glass-static text-white' : 'liquid-glass-bright text-[#09090B]'
               }`}
             >
               {followed ? 'دنبال شده ✓' : 'دنبال کردن'}

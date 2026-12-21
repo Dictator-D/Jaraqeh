@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { DraftItem, GameItem, HistoryEntry, UserProfile } from '../types/app';
 import { AVATAR_STYLES, formatPersianCount, toPersianDigits } from '../data/initialData';
@@ -67,6 +67,39 @@ export const ProfileView = memo(function ProfileView({
   const [bio, setBio] = useState(user.bio);
   const [avatarPicker, setAvatarPicker] = useState(false);
 
+  // GPU-only coin increment micro-animation (zero layout thrash)
+  const prevCoinsRef = useRef(user.coins);
+  const [coinDelta, setCoinDelta] = useState<{ amount: number; key: number } | null>(null);
+  const [displayCoins, setDisplayCoins] = useState(user.coins);
+
+  useEffect(() => {
+    const prev = prevCoinsRef.current;
+    if (user.coins > prev) {
+      const diff = user.coins - prev;
+      setCoinDelta({ amount: diff, key: Date.now() });
+      const start = prev;
+      const target = user.coins;
+      const startTs = performance.now();
+      const duration = 360;
+      let raf = 0;
+      const step = (now: number) => {
+        const p = Math.min(1, (now - startTs) / duration);
+        const eased = 1 - Math.pow(1 - p, 3);
+        setDisplayCoins(Math.round(start + (target - start) * eased));
+        if (p < 1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+      const timer = window.setTimeout(() => setCoinDelta(null), 900);
+      prevCoinsRef.current = user.coins;
+      return () => {
+        cancelAnimationFrame(raf);
+        window.clearTimeout(timer);
+      };
+    }
+    prevCoinsRef.current = user.coins;
+    setDisplayCoins(user.coins);
+  }, [user.coins]);
+
   const totalBestScore = useMemo(
     () => Object.values(bestScores).reduce((sum, v) => sum + v, 0),
     [bestScores]
@@ -107,10 +140,29 @@ export const ProfileView = memo(function ProfileView({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="glass-static inline-flex h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-[#FF9F0A] tabular-nums">
+          <motion.span
+            key={coinDelta?.key ?? 'coins-idle'}
+            animate={coinDelta ? { scale: [1, 1.18, 0.96, 1] } : { scale: 1 }}
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="glass-static relative inline-flex h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-[#FF9F0A] tabular-nums will-change-transform"
+          >
             <CoinIcon size={12} />
-            {toPersianDigits(user.coins.toLocaleString('en-US'))}
-          </span>
+            {toPersianDigits(displayCoins.toLocaleString('en-US'))}
+            <AnimatePresence>
+              {coinDelta && (
+                <motion.span
+                  key={`delta-${coinDelta.key}`}
+                  initial={{ opacity: 0, y: 4, scale: 0.85 }}
+                  animate={{ opacity: 1, y: -18, scale: 1 }}
+                  exit={{ opacity: 0, y: -26, scale: 0.9 }}
+                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                  className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 rounded-full bg-[#FF9F0A] px-1.5 py-0.5 text-[9.5px] font-extrabold text-black whitespace-nowrap will-change-transform"
+                >
+                  +{toPersianDigits(coinDelta.amount)}
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.span>
           <span className="glass-static inline-flex h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-[#FF375F] tabular-nums">
             <FlameIcon size={12} />
             {toPersianDigits(user.streakDays)} روز

@@ -14,7 +14,7 @@ interface ExploreViewProps {
   onPlayGame: (gameId: string) => void;
 }
 
-const CATEGORIES: GameCategory[] = ['همه', 'مسابقه‌ای', 'پازل', 'رفلکس', 'آرکید'];
+const CATEGORIES: GameCategory[] = ['همه', 'آرکید', 'پازل', 'رفلکس'];
 
 export const ExploreView = memo(function ExploreView({
   games,
@@ -140,8 +140,8 @@ export const ExploreView = memo(function ExploreView({
               <GamePosterArtwork variant={game.posterVariant} />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/88 via-black/48 to-transparent" />
 
-              {/* Top-left subtle live count */}
-              <div className="liquid-glass-stage hud-glass absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold text-white tabular-nums">
+              {/* Top-left subtle live count (zero blur) */}
+              <div className="hud-crystal absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold text-white tabular-nums">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#30D158]" />
                 {formatPersianCount(game.livePlayers)}
               </div>

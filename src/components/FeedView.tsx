@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { FeedSort, GameItem } from '../types/app';
-import { SPRING_FEED_DECK, SPRING_LIQUID_PILL, SPRING_TACTILE_TAP, getSpring } from '../constants/motion';
+import { SPRING_FEED_DECK, getSpring } from '../constants/motion';
 import { toPersianDigits } from '../data/initialData';
 import { hapticService } from '../services/hapticService';
 import { frameScheduler } from '../services/frameScheduler';
@@ -112,6 +112,7 @@ export function FeedView({
 
   // ARCH-POINTER-FSM refs (zero React re-renders during drag!)
   const deckContainerRef = useRef<HTMLDivElement | null>(null);
+  const engineControlRef = useRef<{ pause: () => void; resume: () => void } | null>(null);
   const gesturePhaseRef = useRef<GesturePhase>('idle');
   const startYRef = useRef(0);
   const startTimeRef = useRef(0);
@@ -120,6 +121,7 @@ export function FeedView({
   const dragUnregRef = useRef<(() => void) | null>(null);
   const lastWheelTsRef = useRef(0);
   const settleTimerRef = useRef<number | null>(null);
+  const wheelResumeTimerRef = useRef<number | null>(null);
 
   const applyDeckTransform = useCallback((dampedY: number, transition = 'none') => {
     const el = deckContainerRef.current;
@@ -143,8 +145,11 @@ export function FeedView({
       gesturePhaseRef.current = 'idle';
       applyDeckTransform(0, 'none');
       settleTimerRef.current = null;
+      if (!isPaused && isTabActive) {
+        engineControlRef.current?.resume();
+      }
     }, 280);
-  }, [applyDeckTransform, springEnabled]);
+  }, [applyDeckTransform, springEnabled, isPaused, isTabActive]);
 
   const handleChromePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -171,6 +176,8 @@ export function FeedView({
       if (gesturePhaseRef.current === 'tracking') {
         if (Math.abs(deltaY) < 10) return;
         gesturePhaseRef.current = 'dragging';
+        // Immediately pause active Canvas rAF so scroll dragging has zero background contention
+        engineControlRef.current?.pause();
 
         if (!dragUnregRef.current) {
           dragUnregRef.current = frameScheduler.registerTask('feed-swipe-drag', 'input', () => {
@@ -235,6 +242,12 @@ export function FeedView({
       if (isPaused || !isTabActive) return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest('[data-testid="game-stage"]')) return;
+      engineControlRef.current?.pause();
+      if (wheelResumeTimerRef.current !== null) window.clearTimeout(wheelResumeTimerRef.current);
+      wheelResumeTimerRef.current = window.setTimeout(() => {
+        wheelResumeTimerRef.current = null;
+        if (!isPaused && isTabActive) engineControlRef.current?.resume();
+      }, 240);
       const now = performance.now();
       if (now - lastWheelTsRef.current < 420) return;
       if (e.deltaY > 28) {
@@ -273,35 +286,39 @@ export function FeedView({
     return () => {
       stopCoalescedLoop();
       if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+      if (wheelResumeTimerRef.current !== null) window.clearTimeout(wheelResumeTimerRef.current);
     };
   }, [stopCoalescedLoop]);
 
   return (
     <div onWheel={handleWheel} className="flex h-full w-full flex-col bg-black overscroll-y-none">
-      {/* Top Header (54px, exact spec) — also serves as non-game vertical swipe zone */}
+      {/* Top Header (56px) — also serves as non-game vertical swipe zone */}
       <header
         onPointerDown={handleChromePointerDown}
         onPointerMove={handleChromePointerMove}
         onPointerUp={handleChromePointerUp}
         onPointerCancel={handleChromePointerUp}
-        className="flex h-[54px] shrink-0 items-center justify-between gap-2 bg-black px-3.5 touch-pan-x"
+        className="relative z-30 flex h-[56px] shrink-0 items-center justify-between gap-2 bg-black px-2.5 touch-pan-x"
       >
-        {/* Right (RTL start): Hamburger + JaraqehWordmark */}
-        <div className="flex min-w-0 items-center gap-1.5">
-          <motion.button
+        {/* Right (RTL start): 44x44 Hamburger + JaraqehWordmark */}
+        <div className="flex min-w-0 items-center gap-0.5">
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
-            onClick={onOpenDrawer}
+            onClick={(e) => {
+              e.stopPropagation();
+              engineControlRef.current?.pause();
+              onOpenDrawer();
+            }}
             aria-label="فهرست و پلی‌لیست‌ها"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/90 hover:bg-white/5 cursor-pointer"
+            className="relative z-20 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/95 active:scale-90 transition-transform will-change-transform cursor-pointer"
           >
-            <MenuIcon size={20} />
-          </motion.button>
-          <JaraqehWordmark height={24} />
+            <MenuIcon size={21} />
+          </button>
+          <JaraqehWordmark height={23} />
         </div>
 
-        {/* Center: "برای تو" / "داغ‌ترین‌ها" */}
-        <div className="flex items-center gap-0.5 rounded-full bg-white/[0.08] p-0.5">
+        {/* Center: High-contrast static scrim for "برای تو" / "داغ‌ترین‌ها" */}
+        <div className="feed-tabs-scrim flex shrink-0 items-center gap-0.5 rounded-full p-0.5">
           {(
             [
               { id: 'for-you', label: 'برای تو' },
@@ -314,42 +331,31 @@ export function FeedView({
                 key={tab.id}
                 type="button"
                 onClick={() => onChangeSort(tab.id)}
-                className={`relative rounded-full px-2.5 py-1 text-[11.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  active ? 'text-white' : 'text-white/55'
+                className={`relative rounded-full px-2.5 py-1 text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  active ? 'bg-white text-[#09090B]' : 'text-white/70'
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId="feed-tab"
-                    transition={getSpring(SPRING_LIQUID_PILL, springEnabled)}
-                    className="liquid-glass hud-glass absolute inset-0 rounded-full"
-                  />
-                )}
-                <span className="relative z-10">{tab.label}</span>
+                {tab.label}
               </button>
             );
           })}
         </div>
 
         {/* Left (RTL end): Search + Bell with #FF375F unread badge */}
-        <div className="flex items-center gap-0.5">
-          <motion.button
+        <div className="flex shrink-0 items-center">
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
-            transition={getSpring(SPRING_TACTILE_TAP, springEnabled)}
             onClick={onOpenSearch}
             aria-label="جستجو در کاوش"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white/88 hover:bg-white/5 cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-white/90 active:scale-90 transition-transform cursor-pointer"
           >
             <SearchIcon size={20} />
-          </motion.button>
-          <motion.button
+          </button>
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
-            transition={getSpring(SPRING_TACTILE_TAP, springEnabled)}
             onClick={onOpenNotifications}
             aria-label="اعلان‌ها"
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-white/88 hover:bg-white/5 cursor-pointer"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full text-white/90 active:scale-90 transition-transform cursor-pointer"
           >
             <BellIcon size={20} />
             {unreadNotifications > 0 && (
@@ -357,14 +363,14 @@ export function FeedView({
                 {toPersianDigits(unreadNotifications)}
               </span>
             )}
-          </motion.button>
+          </button>
         </div>
       </header>
 
       {/* Direction-Aware GPU-Only Feed Deck Switch */}
       <div
         ref={deckContainerRef}
-        className="relative min-h-0 flex-1 overflow-hidden"
+        className="contain-feed-card relative min-h-0 flex-1 overflow-hidden"
         style={{ transform: 'translate3d(0, 0, 0)' }}
       >
         <ErrorBoundary fallbackTitle="اجرای بازی متوقف شد" onRetry={onNextGame}>
@@ -385,7 +391,7 @@ export function FeedView({
                   opacity: 0,
                 }}
                 transition={getSpring(SPRING_FEED_DECK, springEnabled)}
-                className="absolute inset-0"
+                className="contain-feed-card absolute inset-0"
                 style={{ position: 'absolute', inset: 0 }}
               >
                 <FeedGameCard
@@ -400,6 +406,7 @@ export function FeedView({
                   springEnabled={springEnabled}
                   isPaused={isPaused || !isTabActive}
                   showPreviousButton={safeIndex > 0}
+                  engineControlRef={engineControlRef}
                   onScoreUpdate={onScoreUpdate}
                   onToggleLike={onToggleLike}
                   onOpenComments={onOpenComments}

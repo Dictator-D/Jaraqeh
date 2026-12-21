@@ -9,7 +9,7 @@ import {
   remixPromptAdapter,
 } from '../services/remixPromptAdapter';
 import { soundService } from '../services/soundService';
-import { CloseIcon, LinkIcon, RestartIcon } from './Icons';
+import { CheckIcon, CloseIcon, LinkIcon, RestartIcon } from './Icons';
 import { GamePosterArtwork } from './GamePosterArtwork';
 import { ErrorBoundary } from './ErrorBoundary';
 
@@ -20,6 +20,11 @@ interface TweakRemixSheetProps {
   onClose: () => void;
   onSaveRemix: (baseGame: GameItem, title: string, config: GameConfig) => void;
   onToast: (message: string) => void;
+}
+
+function formatUniqueRemixTitle(rawTitle: string): string {
+  const base = rawTitle.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
+  return `${base || 'بازی'} (ریمیکس)`;
 }
 
 export const TweakRemixSheet = memo(function TweakRemixSheet({
@@ -37,6 +42,7 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
   const [isApplyingPrompt, setIsApplyingPrompt] = useState(false);
   const [appliedChanges, setAppliedChanges] = useState<string[]>([]);
   const [lastTargetTag, setLastTargetTag] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TweakableMiniGameEngine | null>(null);
@@ -53,11 +59,12 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
 
   useEffect(() => {
     if (open && game) {
-      setTitle(`${game.title} (ریمیکس)`);
+      setTitle(formatUniqueRemixTitle(game.title));
       setConfig({ ...game.config, palette: { ...game.config.palette } });
       setAppliedChanges([]);
       setLastTargetTag('');
       setPrompt('');
+      setCopiedLink(false);
       setIsApplyingPrompt(false);
     }
   }, [open, game]);
@@ -149,10 +156,13 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
 
   const handleShareRemixLink = async () => {
     if (!game || !config) return;
-    const url = encodeRemixShareUrl(game.id, title.trim() || `${game.title} ریمیکس`, config);
+    const safeTitle = formatUniqueRemixTitle(title || game.title);
+    const url = encodeRemixShareUrl(game.id, safeTitle, config);
     await copyTextSafe(url);
+    setCopiedLink(true);
     soundService.playCopy();
     onToast('لینک ریمیکس کپی شد!');
+    window.setTimeout(() => setCopiedLink(false), 1800);
   };
 
   const palettes = game ? PALETTES_BY_ENGINE[game.engineId] : [];
@@ -499,18 +509,20 @@ export const TweakRemixSheet = memo(function TweakRemixSheet({
                 type="button"
                 onClick={() => void handleShareRemixLink()}
                 aria-label="اشتراک‌گذاری لینک ریمیکس"
-                className="glass-static flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-[12px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
+                className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-[12px] font-bold cursor-pointer active:scale-95 transition-transform will-change-transform ${
+                  copiedLink ? 'bg-[#30D158] text-[#051409]' : 'glass-static text-white'
+                }`}
               >
-                <LinkIcon size={16} />
-                لینک
+                {copiedLink ? <CheckIcon size={16} /> : <LinkIcon size={16} />}
+                {copiedLink ? 'کپی شد' : 'لینک'}
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  onSaveRemix(game, title.trim() || `${game.title} ریمیکس`, config);
+                  onSaveRemix(game, formatUniqueRemixTitle(title || game.title), config);
                   soundService.playBonus();
                 }}
-                className="liquid-glass-bright h-[46px] flex-1 rounded-full text-[13.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                className="liquid-glass-bright h-[46px] flex-1 rounded-full text-[13.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
               >
                 ذخیره و انتشار در فید
               </button>

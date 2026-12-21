@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { GameHudSnapshot, GameItem, TweakableMiniGameEngine } from '../types/app';
 import { createMiniGameEngine } from '../games/registry';
@@ -19,6 +19,12 @@ import {
 import { hapticService } from '../services/hapticService';
 import { AvatarArtwork } from './GamePosterArtwork';
 
+function normalizeDisplayTitle(title: string): string {
+  const cleaned = title.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
+  const hasRemix = /\(ریمیکس\)/.test(title);
+  return hasRemix ? `${cleaned} (ریمیکس)` : cleaned;
+}
+
 interface FeedGameCardProps {
   game: GameItem;
   bestScore: number;
@@ -31,6 +37,7 @@ interface FeedGameCardProps {
   springEnabled: boolean;
   isPaused: boolean;
   showPreviousButton?: boolean;
+  engineControlRef?: React.MutableRefObject<{ pause: () => void; resume: () => void } | null>;
   onScoreUpdate: (gameId: string, score: number, isGameOver: boolean) => void;
   onToggleLike: (gameId: string) => void;
   onOpenComments: (gameId: string) => void;
@@ -47,7 +54,7 @@ interface FeedGameCardProps {
   onChromePointerUp?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-export function FeedGameCard({
+export const FeedGameCard = memo(function FeedGameCard({
   game,
   bestScore,
   liked,
@@ -59,6 +66,7 @@ export function FeedGameCard({
   springEnabled,
   isPaused,
   showPreviousButton = false,
+  engineControlRef,
   onScoreUpdate,
   onToggleLike,
   onOpenComments,
@@ -160,6 +168,16 @@ export function FeedGameCard({
       `feed-${game.id}`
     );
     engineRef.current = engine;
+    if (engineControlRef) {
+      engineControlRef.current = {
+        pause: () => engine.pause(),
+        resume: () => {
+          if (!isPausedRef.current && statusRef.current === 'playing' && !startDelayActiveRef.current) {
+            engine.resume();
+          }
+        },
+      };
+    }
 
     const rect = stage.getBoundingClientRect();
     engine.resize(rect.width || 390, rect.height || 520);
@@ -191,11 +209,12 @@ export function FeedGameCard({
       ro.disconnect();
       engine.destroy();
       engineRef.current = null;
+      if (engineControlRef) engineControlRef.current = null;
       if (liveBestRef.current > initialBestRef.current) {
         scoreCallbackRef.current(game.id, liveBestRef.current, false);
       }
     };
-  }, [game.id, game.engineId]);
+  }, [game.id, game.engineId, engineControlRef]);
 
   // Live config mutations (colors/speed/difficulty) without resetting game
   useEffect(() => {
@@ -356,17 +375,17 @@ export function FeedGameCard({
           )}
         </AnimatePresence>
 
-        {/* Sleek Centered Floating Game Over Card */}
+        {/* Sleek Centered Floating Game Over Card (zero live blur) */}
         <AnimatePresence>
           {status === 'gameover' && (
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 14 }}
+              initial={{ opacity: 0, scale: 0.92, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.92 }}
+              exit={{ opacity: 0, scale: 0.94 }}
               transition={getSpring(SPRING_TACTILE_TAP, springEnabled)}
-              className="absolute inset-0 z-30 flex items-center justify-center bg-black/28 p-5"
+              className="absolute inset-0 z-30 flex items-center justify-center bg-black/52 p-5"
             >
-              <div className="liquid-glass-stage hud-glass flex w-full max-w-[260px] flex-col items-center rounded-[26px] p-5 text-center text-white">
+              <div className="glass-static flex w-full max-w-[260px] flex-col items-center rounded-[26px] p-5 text-center text-white">
                 <span className="text-[12px] font-medium text-white/70">پایان دور</span>
                 <div className="tabular-nums mt-1 text-[40px] font-extrabold leading-none">
                   {toPersianDigits(finalScore)}
@@ -376,22 +395,20 @@ export function FeedGameCard({
                   <span>بهترین: {toPersianDigits(effectiveBest)}</span>
                 </div>
                 <div className="mt-5 flex w-full flex-col gap-2">
-                  <motion.button
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
                     onClick={handleRestart}
-                    className="liquid-glass-bright h-[42px] w-full rounded-full text-[13px] font-bold text-[#09090B] cursor-pointer"
+                    className="liquid-glass-bright h-[42px] w-full rounded-full text-[13px] font-bold text-[#09090B] active:scale-95 transition-transform cursor-pointer"
                   >
                     دوباره
-                  </motion.button>
-                  <motion.button
+                  </button>
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
                     onClick={onNextGame}
-                    className="liquid-glass h-[40px] w-full rounded-full text-[13px] font-semibold text-white cursor-pointer"
+                    className="glass-static h-[40px] w-full rounded-full text-[13px] font-semibold text-white active:scale-95 transition-transform cursor-pointer"
                   >
                     بازی بعدی
-                  </motion.button>
+                  </button>
                 </div>
               </div>
             </motion.div>
@@ -408,7 +425,7 @@ export function FeedGameCard({
         className="flex shrink-0 flex-col touch-pan-x"
       >
       {/* Social Action Bar (Below Frame) */}
-      <div className="flex h-[44px] shrink-0 items-center justify-between px-4 text-white/90">
+      <div className="flex h-[46px] shrink-0 items-center justify-between px-4 text-white/90">
         <div className="flex items-center gap-3.5">
           {/* Like button with spring + 8 confetti dots */}
           <motion.button
@@ -416,13 +433,13 @@ export function FeedGameCard({
             whileTap={{ scale: 0.88 }}
             onClick={handleLikeClick}
             aria-label={liked ? 'برداشتن پسند' : 'پسندیدن بازی'}
-            className="relative flex items-center gap-1.5 py-1.5 text-[12px] font-semibold tabular-nums cursor-pointer"
+            className="relative flex items-center gap-1.5 py-1.5 text-[12px] font-semibold tabular-nums will-change-transform cursor-pointer"
           >
             <span className="relative inline-flex items-center justify-center">
               <motion.span
                 key={`heart-${liked ? 'on' : 'off'}-${likeBurstKey}`}
                 animate={liked ? { scale: [1, 1.38, 0.88, 1] } : { scale: 1 }}
-                transition={{ duration: 0.38 }}
+                transition={{ duration: 0.36 }}
                 className={liked ? 'text-[#FF375F]' : 'text-white/90'}
               >
                 <HeartIcon size={21} filled={liked} />
@@ -440,8 +457,8 @@ export function FeedGameCard({
                           key={i}
                           initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
                           animate={{ x: tx, y: ty, opacity: 0, scale: 0.4 }}
-                          transition={{ duration: 0.48, ease: 'easeOut' }}
-                          className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                          transition={{ duration: 0.42, ease: 'easeOut' }}
+                          className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full will-change-transform"
                           style={{ backgroundColor: color }}
                         />
                       );
@@ -454,71 +471,81 @@ export function FeedGameCard({
           </motion.button>
 
           {/* Comment */}
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
             onClick={() => onOpenComments(game.id)}
             aria-label="نظرات"
-            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums will-change-transform cursor-pointer"
+            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums active:scale-90 transition-transform will-change-transform cursor-pointer"
           >
             <CommentIcon size={20} className="text-white/90" />
             <span>{toPersianDigits(game.commentsCount)}</span>
-          </motion.button>
+          </button>
 
-          {/* Tweak / Remix */}
-          <motion.button
+          {/* Tweak / Remix icon count */}
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
             onClick={() => onOpenTweak(game)}
             aria-label="تنظیم و ریمیکس زنده"
-            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums will-change-transform cursor-pointer"
+            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums active:scale-90 transition-transform will-change-transform cursor-pointer"
           >
             <SlidersIcon size={19} className="text-white/90" />
             <span>{toPersianDigits(game.remixes)}</span>
-          </motion.button>
+          </button>
 
           {/* Share */}
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.9 }}
             onClick={() => onOpenShare(game)}
             aria-label="اشتراک‌گذاری بازی"
-            className="flex items-center justify-center p-1.5 text-white/90 will-change-transform cursor-pointer"
+            className="flex items-center justify-center p-1.5 text-white/90 active:scale-90 transition-transform will-change-transform cursor-pointer"
           >
             <SharePlaneIcon size={20} />
-          </motion.button>
+          </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <motion.button
+        {/* Left utility cluster: Previous game (clean, safe!) + Bookmark + Mute */}
+        <div className="flex items-center gap-1">
+          {showPreviousButton && onPreviousGame && (
+            <button
+              type="button"
+              aria-label="بازی قبلی"
+              title="بازی قبلی"
+              onClick={() => {
+                hapticService.trigger('tap');
+                onPreviousGame();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white/90 active:scale-90 transition-transform will-change-transform cursor-pointer"
+            >
+              <ArrowUpIcon size={15} />
+            </button>
+          )}
+          <button
             type="button"
-            whileTap={{ scale: 0.88 }}
             onClick={() => onToggleBookmark(game.id)}
             aria-label={bookmarked ? 'حذف از ذخیره‌شده‌ها' : 'ذخیره بازی'}
-            className={`flex h-9 w-9 items-center justify-center rounded-full cursor-pointer ${
+            className={`flex h-9 w-9 items-center justify-center rounded-full active:scale-90 transition-transform cursor-pointer ${
               bookmarked ? 'text-[#FF9F0A]' : 'text-white/80'
             }`}
           >
             <BookmarkIcon size={19} filled={bookmarked} />
-          </motion.button>
-          <motion.button
+          </button>
+          <button
             type="button"
-            whileTap={{ scale: 0.88 }}
             onClick={onToggleMute}
             aria-label={soundEnabled ? 'قطع صدا' : 'وصل صدا'}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 active:scale-90 transition-transform cursor-pointer"
           >
             <VolumeIcon size={19} muted={!soundEnabled} />
-          </motion.button>
+          </button>
         </div>
       </div>
 
-      {/* Creator Row (Clear above Floating Dock + safe area) */}
+      {/* Creator Row (Spacious, Zero Overlap, Elevated High-Contrast Remix Pill) */}
       <div
-        className="flex shrink-0 items-center justify-between gap-3 px-4 pt-0.5"
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 90px)' }}
+        className="flex shrink-0 items-center justify-between gap-3 px-4 pt-1"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 88px)' }}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <div className="relative shrink-0">
             <button
               type="button"
@@ -540,57 +567,34 @@ export function FeedGameCard({
             </button>
           </div>
 
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <button
               type="button"
               onClick={() => onOpenCreator(game.creatorHandle)}
-              className="flex items-center gap-1 text-right cursor-pointer"
+              className="flex max-w-full items-center gap-1 text-right cursor-pointer"
             >
-              <span dir="ltr" className="text-[12.5px] font-bold text-white truncate">
-                @{game.creatorHandle}
+              <span className="truncate text-[12.5px] font-bold text-white">
+                {normalizeDisplayTitle(game.title)}
               </span>
-              {game.creatorVerified && <VerifiedBadge size={14} />}
-              <span className="text-white/35">·</span>
-              <span className="text-[12px] font-semibold text-white/85 truncate">{game.title}</span>
+              {game.creatorVerified && <VerifiedBadge size={13} className="shrink-0" />}
             </button>
-            <p className="truncate text-[11.5px] text-white/60 leading-snug">{game.caption}</p>
+            <p className="truncate text-[11px] text-white/58 leading-snug">
+              <span dir="ltr">@{game.creatorHandle}</span>
+              <span className="mx-1 text-white/30">·</span>
+              {game.caption}
+            </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <AnimatePresence>
-            {showPreviousButton && onPreviousGame && (
-              <motion.button
-                key="prev-game-btn"
-                type="button"
-                aria-label="بازی قبلی"
-                initial={{ scale: 0.6, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.6, opacity: 0 }}
-                whileTap={{ scale: 0.88 }}
-                transition={getSpring(SPRING_TACTILE_TAP, springEnabled)}
-                onClick={() => {
-                  hapticService.trigger('tap');
-                  onPreviousGame();
-                }}
-                className="liquid-glass flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-white cursor-pointer"
-              >
-                <ArrowUpIcon size={16} />
-              </motion.button>
-            )}
-          </AnimatePresence>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.93 }}
-            onClick={() => onOpenTweak(game)}
-            className="liquid-glass shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold text-white/95 whitespace-nowrap tabular-nums cursor-pointer"
-          >
-            ریمیکس · {toPersianDigits(game.remixes)}
-          </motion.button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onOpenTweak(game)}
+          className="shrink-0 self-start rounded-full border border-white/25 bg-white px-3.5 py-1.5 text-[11.5px] font-extrabold text-[#09090B] whitespace-nowrap shadow-sm active:scale-95 transition-transform will-change-transform cursor-pointer"
+        >
+          ریمیکس
+        </button>
       </div>
       </div>
     </div>
   );
-}
+});

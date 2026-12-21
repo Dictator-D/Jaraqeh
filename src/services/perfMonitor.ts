@@ -101,11 +101,12 @@ class PerfMonitor {
   private sortScratch = new Float32Array(BUFFER_SIZE);
   private getTaskCount: () => number = () => 0;
 
-  // Dynamic Display Refresh Rate Estimator
+  // Dynamic Display Refresh Rate Estimator (median-based to prevent jitter spikes latching 60Hz -> 120Hz)
   private detectedRefreshHz = 60;
-  private minHealthyDtMs = 16.6;
-  private fastSampleCount = 0;
-  private fastSampleSum = 0;
+  private cadenceSamples = new Float32Array(48);
+  private cadenceScratch = new Float32Array(48);
+  private cadenceCursor = 0;
+  private cadenceCount = 0;
 
   // Spike ring log
   private spikes: LagSpikeEntry[] = [];
@@ -193,24 +194,27 @@ class PerfMonitor {
   }
 
   private updateRefreshEstimate(dtMs: number): void {
-    // Only consider realistic display cadence intervals (3.5ms - 18.5ms)
-    if (dtMs < 3.5 || dtMs > 18.5) return;
+    // Realistic display cadence window (ignore sub-4ms catchup bursts & long pauses)
+    if (dtMs < 4.5 || dtMs > 24) return;
 
-    if (dtMs < this.minHealthyDtMs * 1.18 || this.fastSampleCount === 0) {
-      if (dtMs < this.minHealthyDtMs) {
-        this.minHealthyDtMs = dtMs;
+    this.cadenceSamples[this.cadenceCursor] = dtMs;
+    this.cadenceCursor = (this.cadenceCursor + 1) % this.cadenceSamples.length;
+    if (this.cadenceCount < this.cadenceSamples.length) {
+      this.cadenceCount += 1;
+    }
+
+    // Require a solid sample window before updating Hz, using median to reject single-frame jitter
+    if (this.cadenceCount >= 24 && this.cadenceCursor % 12 === 0) {
+      for (let i = 0; i < this.cadenceCount; i++) {
+        this.cadenceScratch[i] = this.cadenceSamples[i];
       }
-      this.fastSampleSum += dtMs;
-      this.fastSampleCount += 1;
-
-      if (this.fastSampleCount >= 18) {
-        const avgFastDt = this.fastSampleSum / this.fastSampleCount;
-        const estHz = snapRefreshHz(1000 / Math.max(4, avgFastDt));
-        if (estHz > this.detectedRefreshHz) {
-          this.detectedRefreshHz = estHz;
-        }
-        this.fastSampleSum = 0;
-        this.fastSampleCount = 0;
+      const slice = this.cadenceScratch.subarray(0, this.cadenceCount);
+      slice.sort();
+      const medianDt = slice[Math.floor(this.cadenceCount * 0.5)];
+      if (medianDt > 0) {
+        const rawHz = 1000 / medianDt;
+        // Treat anything around 52-68fps strictly as 60Hz (prevents false 75/90/120 spikes)
+        this.detectedRefreshHz = rawHz < 72 ? 60 : snapRefreshHz(rawHz);
       }
     }
   }
