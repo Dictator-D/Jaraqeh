@@ -1,0 +1,12 @@
+name = "jaraqeh-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+APINEX_BASE_URL = "https://api.apinex.bond/v1"
+ALLOWED_ORIGINS = "https://dictator-d.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+
+# IMPORTANT SECURITY RULE:
+# NEVER place APINEX_API_KEY in this file!
+# Store it strictly as an encrypted Worker Secret via:
+#   npx wrangler secret put APINEX_API_KEY

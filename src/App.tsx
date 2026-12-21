@@ -104,6 +104,7 @@ export default function App() {
     coverImage?: string;
     category: GameItem['category'];
     config: GameItem['config'];
+    customHtml?: string;
     isRemix?: boolean;
   } | null>(null);
   const [selectedCreatorHandle, setSelectedCreatorHandle] = useState<string | null>(null);
@@ -618,6 +619,7 @@ export default function App() {
         caption: payload.caption,
         hint: payload.hint,
         config: payload.config,
+        customHtml: payload.customHtml,
         updatedAt: stamp,
         isPublished: false,
         buildStatus: 'ready',
@@ -657,6 +659,7 @@ export default function App() {
         coverImage: draft.coverImage,
         category: draft.category,
         config: draft.config,
+        customHtml: draft.customHtml,
         isRemix: draft.isRemix,
       });
     },
@@ -676,7 +679,7 @@ export default function App() {
 
       const publishedGame: GameItem = {
         id: pubGameId,
-        engineId: publishTarget.engineId,
+        engineId: publishTarget.customHtml ? 'custom-html' : publishTarget.engineId,
         posterVariant: publishTarget.posterVariant,
         coverImage,
         title: cleanTitle,
@@ -693,6 +696,7 @@ export default function App() {
         livePlayers: 16,
         challengeCode: `JRQ-${Math.floor(100 + Math.random() * 899)}`,
         config: publishTarget.config,
+        customHtml: publishTarget.customHtml,
         isRemix: publishTarget.isRemix,
         isUserCreated: true,
         isPublishing: true,
@@ -789,6 +793,7 @@ export default function App() {
         coverImage: draft.coverImage,
         category: draft.category,
         config: { ...draft.config, palette: { ...draft.config.palette } },
+        customHtml: draft.customHtml,
         sourceGameId: draft.sourceGameId,
         firstPromptAsked: draft.firstPromptAsked ?? true,
       });
@@ -1007,6 +1012,7 @@ export default function App() {
                       coverImage: game.coverImage,
                       category: game.category,
                       config: { ...game.config, palette: { ...game.config.palette } },
+                      customHtml: game.customHtml,
                       sourceGameId: game.id,
                       firstPromptAsked: false,
                     });

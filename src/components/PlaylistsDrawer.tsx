@@ -227,7 +227,7 @@ export const PlaylistsDrawer = memo(function PlaylistsDrawer({
             <ChevronLeftIcon size={15} />
           </button>
           <div className="mt-3 text-center text-[10.5px] text-white/35 tabular-nums">
-            {toPersianDigits(games.length)} بازی فعال · v4.4.0
+            {toPersianDigits(games.length)} بازی فعال · v4.5.0
           </div>
         </div>
       </aside>

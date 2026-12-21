@@ -288,10 +288,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
     return STUDIO_TEMPLATES.filter((tpl) => tpl.templateCategory === templateCat);
   }, [templateCat]);
 
-  const editableDrafts = useMemo(
-    () => drafts.filter((d) => d.engineId !== 'custom-html'),
-    [drafts]
-  );
+  const editableDrafts = useMemo(() => drafts, [drafts]);
 
   if (!hasMounted) return null;
 
@@ -387,7 +384,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
   };
 
   const handleOpenDraftEditor = (draft: DraftItem) => {
-    if (draft.engineId === 'custom-html' || draft.buildStatus === 'building') return;
+    if (draft.buildStatus === 'building') return;
     soundService.playTick();
     onOpenEditorTarget({
       source: 'draft',
@@ -400,6 +397,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
       coverImage: draft.coverImage,
       category: draft.category,
       config: { ...draft.config, palette: { ...draft.config.palette } },
+      customHtml: draft.customHtml,
       sourceGameId: draft.sourceGameId,
       firstPromptAsked: draft.firstPromptAsked ?? true,
     });

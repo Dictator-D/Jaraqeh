@@ -1,14 +1,16 @@
 import type { EngineId, GameConfig } from '../types/app';
-import { detectPromptLanguage, type PromptLanguage } from './preBuildQuestionService';
+import { detectPromptLanguage, type PreBuildOption, type PreBuildQuestion, type PromptLanguage } from './preBuildQuestionService';
 import { parseRemixPrompt } from './promptMutator';
 import { sanitizeAndFixConfig } from './errorDetector';
 import { formatGameHandleTag } from './remixPromptAdapter';
+import { getWorkerBaseUrl } from './workerConfig';
 
 export type AgentIntent =
   | 'greeting'
   | 'thanks'
   | 'help'
   | 'casual'
+  | 'questions'
   | 'bugfix'
   | 'build';
 
@@ -33,6 +35,11 @@ export interface AgentChatRequest {
   isFirstMessage: boolean;
   isNewGameSource: boolean;
   forceBugFix?: boolean;
+  mode?: 'chat' | 'bugfix' | 'qa_followup';
+  currentHtml?: string;
+  errorText?: string;
+  qaAnswers?: Array<{ question: string; answer: string }>;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export interface AgentChatResponse {
@@ -46,6 +53,14 @@ export interface AgentChatResponse {
   shouldAskPreBuildQuestions: boolean;
   attachPreviewCard: boolean;
   providerName: string;
+  generatedHtml?: string;
+  generatedTitle?: string;
+  generatedCategory?: 'آرکید' | 'پازل' | 'رفلکس';
+  customQuestions?: [PreBuildQuestion, PreBuildQuestion];
+  modelUsed?: string;
+  attempts?: number;
+  latencyMs?: number;
+  notice?: string;
 }
 
 export interface AgentChatAdapter {
@@ -462,7 +477,167 @@ export const localAgentChatAdapter: AgentChatAdapter = {
   },
 };
 
-let activeAgentAdapter: AgentChatAdapter = localAgentChatAdapter;
+function normalizeWorkerQuestions(
+  raw: unknown,
+  lang: PromptLanguage
+): [PreBuildQuestion, PreBuildQuestion] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const parsed: PreBuildQuestion[] = [];
+  for (let i = 0; i < 2; i++) {
+    const q = raw[i] as Record<string, unknown> | null;
+    if (!q || !Array.isArray(q.options) || q.options.length < 4) return undefined;
+    const opts = q.options.slice(0, 4).map((o, idx) => {
+      const oo = (o ?? {}) as Record<string, unknown>;
+      return {
+        id: typeof oo.id === 'string' && oo.id ? oo.id : `opt-${i + 1}-${idx + 1}`,
+        label: typeof oo.label === 'string' && oo.label ? oo.label : `گزینه ${idx + 1}`,
+        detail: typeof oo.detail === 'string' ? oo.detail : '',
+        summary: typeof oo.summary === 'string' && oo.summary ? oo.summary : String(oo.label ?? ''),
+        configPatch: {},
+      } satisfies PreBuildOption;
+    }) as [PreBuildOption, PreBuildOption, PreBuildOption, PreBuildOption];
+    parsed.push({
+      id: typeof q.id === 'string' && q.id ? q.id : `q-${i + 1}`,
+      step: i === 0 ? 1 : 2,
+      category: i === 0 ? 'gameplay' : 'style',
+      title: typeof q.title === 'string' && q.title ? q.title : lang === 'fa' ? 'سوال طراحی' : 'Design question',
+      subtitle: typeof q.subtitle === 'string' ? q.subtitle : lang === 'fa' ? 'یک گزینه انتخاب کن یا رد شو' : 'Pick an option or skip',
+      skipLabel: typeof q.skipLabel === 'string' && q.skipLabel ? q.skipLabel : lang === 'fa' ? 'رد کردن' : 'Skip',
+      options: opts,
+    });
+  }
+  return [parsed[0], parsed[1]];
+}
+
+export const workerAgentChatAdapter: AgentChatAdapter = {
+  name: 'jaraqeh-cloudflare-worker-v4.5',
+  async respond(request: AgentChatRequest): Promise<AgentChatResponse> {
+    const workerBase = getWorkerBaseUrl();
+    const lang = detectPromptLanguage(request.messageText);
+
+    if (!workerBase) {
+      const local = await localAgentChatAdapter.respond(request);
+      return {
+        ...local,
+        notice:
+          lang === 'fa'
+            ? 'آدرس سرور هوش مصنوعی هنوز تنظیم نشده؛ فعلاً از موتور داخلی استفاده شد.'
+            : 'Worker URL is not configured yet; using the built-in local engine.',
+      };
+    }
+
+    const controller = new AbortController();
+    // Generous outer timeout to accommodate up to 7 models × 4.5s each on worst-case failover
+    const timer = window.setTimeout(() => controller.abort(), 34000);
+    try {
+      const res = await fetch(`${workerBase}/api/chat`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          mode: request.forceBugFix ? 'bugfix' : (request.mode ?? 'chat'),
+          message: request.messageText,
+          gameId: request.gameId,
+          gameTitle: request.gameTitle,
+          engineId: request.engineId,
+          currentHtml: request.currentHtml,
+          errorText: request.errorText,
+          isFirstMessage: request.isFirstMessage,
+          isNewGameSource: request.isNewGameSource,
+          qaAnswers: request.qaAnswers,
+          history: request.history,
+        }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+        modelUsed?: string;
+        attempts?: number;
+        latencyMs?: number;
+        data?: Record<string, unknown>;
+      } | null;
+
+      if (!res.ok || !payload?.ok || !payload.data) {
+        const local = await localAgentChatAdapter.respond(request);
+        const errHint =
+          payload?.code === 'MISSING_API_KEY'
+            ? lang === 'fa'
+              ? 'کلید APINEX_API_KEY هنوز در Secrets کلادفلر تنظیم نشده؛ فعلاً موتور داخلی فعال است.'
+              : 'APINEX_API_KEY is not set in Worker Secrets yet; using local engine.'
+            : lang === 'fa'
+              ? `سرور هوش مصنوعی موقتاً در دسترس نبود (${payload?.error || `HTTP ${res.status}`}).`
+              : `AI worker unavailable (${payload?.error || `HTTP ${res.status}`}).`;
+        return { ...local, notice: errHint };
+      }
+
+      const d = payload.data;
+      const resLang: PromptLanguage = d.language === 'en' ? 'en' : 'fa';
+      const rawIntent = String(d.intent ?? 'casual');
+      const intent: AgentIntent =
+        rawIntent === 'greeting' ||
+        rawIntent === 'thanks' ||
+        rawIntent === 'help' ||
+        rawIntent === 'casual' ||
+        rawIntent === 'questions' ||
+        rawIntent === 'bugfix' ||
+        rawIntent === 'build'
+          ? rawIntent
+          : 'casual';
+
+      const thinkingSteps = Array.isArray(d.thinkingSteps)
+        ? d.thinkingSteps.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5)
+        : [];
+      const modifiedFiles = Array.isArray(d.filesChanged)
+        ? d.filesChanged.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
+        : [];
+      const generatedHtml =
+        typeof d.html === 'string' && d.html.trim().length > 40 ? d.html.trim() : undefined;
+      const generatedTitle =
+        typeof d.title === 'string' && d.title.trim() ? d.title.trim() : undefined;
+      const rawCat = String(d.category ?? '');
+      const generatedCategory: 'آرکید' | 'پازل' | 'رفلکس' | undefined =
+        rawCat === 'پازل' ? 'پازل' : rawCat === 'رفلکس' ? 'رفلکس' : rawCat === 'آرکید' ? 'آرکید' : undefined;
+      const customQuestions = normalizeWorkerQuestions(d.questions, resLang);
+
+      return {
+        language: resLang,
+        intent,
+        reply: typeof d.reply === 'string' && d.reply.trim() ? d.reply.trim() : '',
+        thinkingSteps,
+        modifiedFiles,
+        changesSummary: modifiedFiles.length > 0 ? modifiedFiles : [],
+        shouldAskPreBuildQuestions: intent === 'questions' && Boolean(customQuestions),
+        customQuestions,
+        attachPreviewCard: Boolean(generatedHtml),
+        generatedHtml,
+        generatedTitle,
+        generatedCategory,
+        modelUsed: payload.modelUsed,
+        attempts: payload.attempts,
+        latencyMs: payload.latencyMs,
+        providerName: this.name,
+      };
+    } catch {
+      const local = await localAgentChatAdapter.respond(request);
+      return {
+        ...local,
+        notice:
+          lang === 'fa'
+            ? 'ارتباط با سرور هوش مصنوعی برقرار نشد؛ پاسخ با موتور داخلی انجام شد.'
+            : 'Could not reach AI Worker; responded via local engine.',
+      };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  },
+};
+
+let activeAgentAdapter: AgentChatAdapter = workerAgentChatAdapter;
 
 export function setAgentChatAdapter(adapter: AgentChatAdapter): void {
   activeAgentAdapter = adapter;

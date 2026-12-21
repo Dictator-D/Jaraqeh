@@ -32,6 +32,7 @@ import {
 import { GamePosterArtwork } from './GamePosterArtwork';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PreBuildQuestionFlow } from './PreBuildQuestionFlow';
+import { HybridSandboxFrame } from './HybridSandboxFrame';
 
 export interface EditorTarget {
   source: 'remix' | 'draft' | 'template';
@@ -44,6 +45,7 @@ export interface EditorTarget {
   coverImage?: string;
   category: GameItem['category'];
   config: GameConfig;
+  customHtml?: string;
   sourceGameId?: string;
   firstPromptAsked?: boolean;
   initialPrompt?: string;
@@ -61,6 +63,7 @@ export interface EditorSubmitPayload {
   coverImage?: string;
   category: GameItem['category'];
   config: GameConfig;
+  customHtml?: string;
   buildPrompt?: string;
   firstPromptAsked: boolean;
 }
@@ -72,11 +75,17 @@ interface ChatMessage {
   thinkingSteps?: string[];
   activeStepIndex?: number;
   modifiedFiles?: string[];
+  modelUsed?: string;
+  attempts?: number;
+  latencyMs?: number;
+  notice?: string;
   previewCard?: {
     title: string;
     coverImage?: string;
     posterVariant: string;
     config: GameConfig;
+    engineId: EngineId;
+    customHtml?: string;
   };
   bugError?: string;
   fixed?: boolean;
@@ -99,19 +108,19 @@ interface GameEditorViewProps {
     coverImage?: string;
     category: GameItem['category'];
     config: GameConfig;
+    customHtml?: string;
     isRemix?: boolean;
   }) => void;
   onToast: (message: string) => void;
 }
 
 /**
- * Full-Screen Agentic Chat Game Editor (V4.4)
- * - ZERO static sliders/settings tab
- * - ZERO cramped top preview box
- * - ZERO duplicate send buttons or permanent header fix button
- * - Bilingual intent detection (casual chat vs build/bugfix)
- * - 50+ dynamic agent thinking steps, modified files list, attached Preview File Card
- * - Bottom-to-top GPU-only live Preview Sheet with Publish & Cover actions
+ * Full-Screen Agentic Chat Game Editor with Hybrid Engine (V4.5)
+ * - Connects to Cloudflare Worker (`POST /api/chat`) with 7-model APInex failover
+ * - Runs ANY AI-generated HTML/CSS/JS game, meme, widget, or mini-app safely
+ *   inside HybridSandboxFrame (`sandbox="allow-scripts"`, no allow-same-origin)
+ * - Gracefully reports when Worker/key is unconfigured without crashing
+ * - Sends real sandbox runtime errors back to the AI agent for genuine bug fixes
  */
 export const GameEditorView = memo(function GameEditorView({
   open,
@@ -128,7 +137,10 @@ export const GameEditorView = memo(function GameEditorView({
   const [isThinking, setIsThinking] = useState(false);
   const [draftId, setDraftId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<GameItem['category']>('آرکید');
+  const [engineId, setEngineId] = useState<EngineId>('spark-bounce');
   const [config, setConfig] = useState<GameConfig | null>(null);
+  const [customHtml, setCustomHtml] = useState<string | undefined>(undefined);
   const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
   const [firstBuildAsked, setFirstBuildAsked] = useState(false);
 
@@ -152,8 +164,8 @@ export const GameEditorView = memo(function GameEditorView({
   const keyboardInset = useVisualViewportInset(open);
 
   const gameHandleTag = useMemo(
-    () => (target ? formatGameHandleTag(target.title) : '@بازی'),
-    [target]
+    () => (target ? formatGameHandleTag(title || target.title) : '@بازی'),
+    [target, title]
   );
 
   const clearTimers = () => {
@@ -163,7 +175,6 @@ export const GameEditorView = memo(function GameEditorView({
 
   useEffect(() => () => clearTimers(), []);
 
-  // Auto-scroll chat to latest message softly
   useEffect(() => {
     const el = chatScrollRef.current;
     if (!el) return;
@@ -190,22 +201,32 @@ export const GameEditorView = memo(function GameEditorView({
   }, []);
 
   const commitDraftAutoSave = useCallback(
-    (nextConfig: GameConfig, nextTitle: string, nextCover: string | undefined, asked: boolean, promptUsed?: string) => {
+    (params: {
+      nextConfig: GameConfig;
+      nextTitle: string;
+      nextCategory: GameItem['category'];
+      nextEngineId: EngineId;
+      nextHtml?: string;
+      nextCover?: string;
+      asked: boolean;
+      promptUsed?: string;
+    }) => {
       if (!target) return undefined;
       const savedId = onAutoSaveDraft({
         existingDraftId: draftId,
         sourceGameId: target.sourceGameId ?? (target.source === 'remix' ? target.id : undefined),
         isRemix: target.source === 'remix',
-        title: nextTitle,
+        title: params.nextTitle,
         caption: target.caption || `ساخته‌شده توسط @${userHandle}`,
         hint: target.hint,
-        engineId: target.engineId,
+        engineId: params.nextEngineId,
         posterVariant: target.posterVariant,
-        coverImage: nextCover,
-        category: target.category,
-        config: nextConfig,
-        buildPrompt: promptUsed,
-        firstPromptAsked: asked,
+        coverImage: params.nextCover,
+        category: params.nextCategory,
+        config: params.nextConfig,
+        customHtml: params.nextHtml,
+        buildPrompt: params.promptUsed,
+        firstPromptAsked: params.asked,
       });
       setDraftId(savedId);
       return savedId;
@@ -213,14 +234,25 @@ export const GameEditorView = memo(function GameEditorView({
     [target, draftId, onAutoSaveDraft, userHandle]
   );
 
+  const buildCompactHistory = useCallback(
+    () =>
+      messages
+        .filter((m): m is ChatMessage & { role: 'user' | 'agent' } => m.role === 'user' || m.role === 'agent')
+        .slice(-6)
+        .map((m) => ({
+          role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
+          content: m.text,
+        })),
+    [messages]
+  );
+
   // Run animated thinking progression inside chat then append final agent message
   const streamAgentResponse = useCallback(
-    (res: AgentChatResponse, rawPrompt: string, baseTitle: string, baseCover?: string) => {
+    (res: AgentChatResponse, rawPrompt: string) => {
       if (!target) return;
       const steps = res.thinkingSteps;
 
       if (steps.length === 0) {
-        // Immediate natural conversation reply (no thinking spinner / no build card!)
         setIsThinking(false);
         setMessages((prev) => [
           ...prev,
@@ -228,6 +260,10 @@ export const GameEditorView = memo(function GameEditorView({
             id: `agent-${Date.now()}`,
             role: 'agent',
             text: res.reply,
+            modelUsed: res.modelUsed,
+            attempts: res.attempts,
+            latencyMs: res.latencyMs,
+            notice: res.notice,
           },
         ]);
         soundService.playTick();
@@ -246,7 +282,7 @@ export const GameEditorView = memo(function GameEditorView({
         },
       ]);
 
-      const stepMs = 460;
+      const stepMs = res.modelUsed ? 280 : 420;
       steps.forEach((_, idx) => {
         if (idx === 0) return;
         const tid = window.setTimeout(() => {
@@ -260,16 +296,36 @@ export const GameEditorView = memo(function GameEditorView({
       });
 
       const doneId = window.setTimeout(() => {
-        const finalConfig = res.nextConfig ?? config ?? target.config;
-        const finalTitle = normalizeRemixTitle(baseTitle || target.title, target.source === 'remix');
-        const finalCover =
-          baseCover ||
-          generateAutoCover(finalTitle, target.category, finalConfig, target.engineId);
+        const nextConfig = res.nextConfig ?? config ?? target.config;
+        const nextHtml = res.generatedHtml ?? customHtml;
+        const nextEngineId: EngineId = res.generatedHtml ? 'custom-html' : engineId;
+        const nextCat: GameItem['category'] = res.generatedCategory ?? category;
+        const nextTitle = normalizeRemixTitle(
+          res.generatedTitle || title || target.title,
+          target.source === 'remix' && !res.generatedTitle
+        );
+        const nextCover =
+          coverImage || generateAutoCover(nextTitle, nextCat, nextConfig, nextEngineId);
 
-        setConfig(finalConfig);
-        setTitle(finalTitle);
-        setCoverImage(finalCover);
-        commitDraftAutoSave(finalConfig, finalTitle, finalCover, true, rawPrompt);
+        setConfig(nextConfig);
+        setCustomHtml(nextHtml);
+        setEngineId(nextEngineId);
+        setCategory(nextCat);
+        setTitle(nextTitle);
+        setCoverImage(nextCover);
+
+        if (res.attachPreviewCard) {
+          commitDraftAutoSave({
+            nextConfig,
+            nextTitle,
+            nextCategory: nextCat,
+            nextEngineId,
+            nextHtml,
+            nextCover,
+            asked: true,
+            promptUsed: rawPrompt,
+          });
+        }
 
         setMessages((prev) => [
           ...prev.filter((m) => m.id !== thinkId),
@@ -278,27 +334,34 @@ export const GameEditorView = memo(function GameEditorView({
             role: 'agent',
             text: res.reply,
             modifiedFiles: res.modifiedFiles,
+            modelUsed: res.modelUsed,
+            attempts: res.attempts,
+            latencyMs: res.latencyMs,
+            notice: res.notice,
             previewCard: res.attachPreviewCard
               ? {
-                  title: finalTitle,
-                  coverImage: finalCover,
+                  title: nextTitle,
+                  coverImage: nextCover,
                   posterVariant: target.posterVariant,
-                  config: finalConfig,
+                  config: nextConfig,
+                  engineId: nextEngineId,
+                  customHtml: nextHtml,
                 }
               : undefined,
           },
         ]);
         setIsThinking(false);
         soundService.playBonus();
-      }, steps.length * stepMs + 160);
+      }, steps.length * stepMs + 140);
       timersRef.current.push(doneId);
     },
-    [target, config, commitDraftAutoSave]
+    [target, config, customHtml, engineId, category, title, coverImage, commitDraftAutoSave]
   );
 
   const sendMessage = useCallback(
-    async (rawText: string, forceBugFix = false) => {
+    async (rawText: string, options?: { forceBugFix?: boolean; errorText?: string }) => {
       if (!target || !config || isThinking) return;
+      const forceBugFix = Boolean(options?.forceBugFix);
       const text = rawText.trim();
       if (!text && !forceBugFix) return;
 
@@ -315,21 +378,27 @@ export const GameEditorView = memo(function GameEditorView({
       const response = await agentChatService.respond({
         gameId: target.id,
         gameTitle: title || target.title,
-        engineId: target.engineId,
+        engineId,
         currentConfig: config,
+        currentHtml: customHtml,
         messageText: userText,
+        errorText: options?.errorText ?? previewError ?? undefined,
         isFirstMessage: !firstBuildAsked,
         isNewGameSource: target.source !== 'remix' && target.source !== 'draft',
         forceBugFix,
+        mode: forceBugFix ? 'bugfix' : 'chat',
+        history: buildCompactHistory(),
       });
 
       if (response.shouldAskPreBuildQuestions && !forceBugFix) {
-        const qa = await preBuildQuestionService.generateQuestions({
-          promptText: userText,
-          source: target.source === 'remix' ? 'remix' : 'studio',
-          engineId: target.engineId,
-          gameTitle: title || target.title,
-        });
+        const qa = response.customQuestions
+          ? { language: response.language, questions: response.customQuestions }
+          : await preBuildQuestionService.generateQuestions({
+              promptText: userText,
+              source: target.source === 'remix' ? 'remix' : 'studio',
+              engineId,
+              gameTitle: title || target.title,
+            });
         setQaLang(qa.language);
         setQaQuestions(qa.questions);
         setPendingBuildResponse(response);
@@ -343,9 +412,20 @@ export const GameEditorView = memo(function GameEditorView({
         setFirstBuildAsked(true);
       }
 
-      streamAgentResponse(response, userText, title || target.title, coverImage);
+      streamAgentResponse(response, userText);
     },
-    [target, config, isThinking, title, firstBuildAsked, coverImage, streamAgentResponse]
+    [
+      target,
+      config,
+      isThinking,
+      title,
+      engineId,
+      customHtml,
+      previewError,
+      firstBuildAsked,
+      buildCompactHistory,
+      streamAgentResponse,
+    ]
   );
 
   // Hydrate chat whenever a new target opens
@@ -358,6 +438,9 @@ export const GameEditorView = memo(function GameEditorView({
     };
     const cleanTitle = normalizeRemixTitle(target.title, target.source === 'remix');
     setTitle(cleanTitle);
+    setCategory(target.category);
+    setEngineId(target.customHtml ? 'custom-html' : target.engineId);
+    setCustomHtml(target.customHtml);
     setConfig(clonedConfig);
     setCoverImage(target.coverImage);
     setDraftId(target.source === 'draft' ? target.id : undefined);
@@ -375,10 +458,10 @@ export const GameEditorView = memo(function GameEditorView({
       role: 'agent',
       text:
         target.source === 'remix'
-          ? `روی ${tag} آماده‌ام! هر تغییری توی سرعت، فیزیک، پالت رنگی، صدا یا قوانین می‌خوای بهم بگو تا بسازمش.`
+          ? `روی ${tag} آماده‌ام! هر تغییری می‌خوای — از سرعت و قوانین تا ساخت یک نسخه کاملاً جدید یا میم تعاملی — برام بنویس.`
           : target.source === 'draft'
             ? `پیش‌نویس ${tag} باز شد. می‌تونی تغییرات جدید بدی یا مستقیم کارت پیش‌نمایش پایین رو باز کنی.`
-            : `تمپلیت ${tag} آماده‌ست. برام بنویس دوست داری چطوری تغییرش بدم تا واست بسازم.`,
+            : `آماده ساختم! ایده بازی، پازل، میم تعاملی یا مینی‌اپ مورد نظرت رو بنویس تا برات بسازمش.`,
       previewCard:
         target.source === 'draft' || target.source === 'template'
           ? {
@@ -386,18 +469,20 @@ export const GameEditorView = memo(function GameEditorView({
               coverImage: target.coverImage,
               posterVariant: target.posterVariant,
               config: clonedConfig,
+              engineId: target.customHtml ? 'custom-html' : target.engineId,
+              customHtml: target.customHtml,
             }
           : undefined,
     };
     setMessages([introMsg]);
 
-    // Check automatically for any invalid baseline config bug and offer 1-tap chat fix
-    const diag = validateAndDiagnoseGame(clonedConfig, target.engineId);
-    if (diag.severity === 'error') {
-      appendBugMessage(diag.issues[0] ?? 'تنظیمات بازی نامعتبر است');
+    if (!target.customHtml) {
+      const diag = validateAndDiagnoseGame(clonedConfig, target.engineId);
+      if (diag.severity === 'error') {
+        appendBugMessage(diag.issues[0] ?? 'تنظیمات بازی نامعتبر است');
+      }
     }
 
-    // If launched directly from Studio prompt tab with an initial prompt, trigger it automatically
     if (target.initialPrompt && target.initialPrompt.trim()) {
       const initText = target.initialPrompt.trim();
       const tid = window.setTimeout(() => {
@@ -407,9 +492,9 @@ export const GameEditorView = memo(function GameEditorView({
     }
   }, [open, target?.id, target?.source]);
 
-  // Mount live game inside bottom-to-top Preview Sheet ONLY when previewOpen is true
+  // Mount native Canvas engine inside bottom-to-top Preview Sheet (for non-HTML games only)
   useEffect(() => {
-    if (!previewOpen || !target || !config || target.engineId === 'custom-html') return;
+    if (!previewOpen || !target || !config || engineId === 'custom-html' || customHtml) return;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!canvas || !stage) return;
@@ -417,7 +502,7 @@ export const GameEditorView = memo(function GameEditorView({
     let ro: ResizeObserver | null = null;
     try {
       const engine = createMiniGameEngine(
-        target.engineId,
+        engineId,
         canvas,
         config,
         0,
@@ -455,40 +540,72 @@ export const GameEditorView = memo(function GameEditorView({
       }
       engineRef.current = null;
     };
-  }, [previewOpen, previewSeed, target?.id, target?.engineId]);
+  }, [previewOpen, previewSeed, target?.id, engineId, customHtml]);
 
-  const handleCompleteQa = (answers: [PreBuildOption | null, PreBuildOption | null]) => {
-    if (!target || !config || !pendingBuildResponse) return;
-    const base = pendingBuildResponse.nextConfig ?? config;
-    const merged = applyPreBuildAnswers(base, answers);
+  const handleCompleteQa = async (answers: [PreBuildOption | null, PreBuildOption | null]) => {
+    if (!target || !config || !qaQuestions) return;
     setQaOpen(false);
     setFirstBuildAsked(true);
     setIsThinking(true);
 
+    const qaSummary = qaQuestions.map((q, idx) => ({
+      question: q.title,
+      answer: answers[idx]?.label ?? (qaLang === 'fa' ? 'رد شده (پیش‌فرض)' : 'Skipped (default)'),
+    }));
+
+    // Try real Worker qa_followup to generate tailored full HTML5 app
+    const workerRes = await agentChatService.respond({
+      gameId: target.id,
+      gameTitle: title || target.title,
+      engineId,
+      currentConfig: config,
+      currentHtml: customHtml,
+      messageText: pendingPromptText || title || target.title,
+      isFirstMessage: false,
+      isNewGameSource: false,
+      mode: 'qa_followup',
+      qaAnswers: qaSummary,
+      history: buildCompactHistory(),
+    });
+
+    const mergedLocal = applyPreBuildAnswers(pendingBuildResponse?.nextConfig ?? config, answers);
+    setPendingBuildResponse(null);
+
+    if (workerRes.generatedHtml) {
+      streamAgentResponse(workerRes, pendingPromptText);
+      return;
+    }
+
     const enriched: AgentChatResponse = {
-      ...pendingBuildResponse,
-      nextConfig: merged.config,
-      changesSummary: [...pendingBuildResponse.changesSummary, ...merged.summaries],
+      ...workerRes,
+      nextConfig: mergedLocal.config,
+      changesSummary: [...workerRes.changesSummary, ...mergedLocal.summaries],
       attachPreviewCard: true,
       shouldAskPreBuildQuestions: false,
-      reply:
-        pendingBuildResponse.language === 'fa'
-          ? `بر اساس انتخاب‌های تو نسخه جدید آماده شد و در پیش‌نویس ذخیره گردید. کارت پیش‌نمایش پایین رو باز کن!`
-          : `Your custom build is ready and saved to your draft. Tap the preview card below to try it!`,
     };
-    setPendingBuildResponse(null);
-    streamAgentResponse(enriched, pendingPromptText, title || target.title, coverImage);
+    streamAgentResponse(enriched, pendingPromptText);
   };
 
-  const handleTriggerBugFix = (bugMsgId: string) => {
+  const handleTriggerBugFix = (bugMsgId: string, errText?: string) => {
     setPreviewOpen(false);
     setMessages((prev) => prev.map((m) => (m.id === bugMsgId ? { ...m, fixed: true } : m)));
-    void sendMessage('رفع خطای شناسایی‌شده و بازیابی ثبات بازی', true);
+    void sendMessage('رفع خطای شناسایی‌شده و بازگرداندن نسخه سالم بازی', {
+      forceBugFix: true,
+      errorText: errText ?? previewError ?? undefined,
+    });
   };
 
   const handleOpenPublishFlow = () => {
     if (!target || !config) return;
-    const savedId = commitDraftAutoSave(config, title || target.title, coverImage, firstBuildAsked);
+    const savedId = commitDraftAutoSave({
+      nextConfig: config,
+      nextTitle: normalizeRemixTitle(title || target.title, target.source === 'remix'),
+      nextCategory: category,
+      nextEngineId: customHtml ? 'custom-html' : engineId,
+      nextHtml: customHtml,
+      nextCover: coverImage,
+      asked: firstBuildAsked,
+    });
     setPreviewOpen(false);
     soundService.playTick();
     onOpenPublish({
@@ -496,16 +613,18 @@ export const GameEditorView = memo(function GameEditorView({
       title: normalizeRemixTitle(title || target.title, target.source === 'remix'),
       caption: target.caption || `ساخته‌شده توسط @${userHandle}`,
       hint: target.hint,
-      engineId: target.engineId,
+      engineId: customHtml ? 'custom-html' : engineId,
       posterVariant: target.posterVariant,
       coverImage,
-      category: target.category,
+      category,
       config,
+      customHtml,
       isRemix: target.source === 'remix',
     });
   };
 
   const transitionClass = springEnabled ? '' : 'sheet-instant';
+  const isSandboxPreview = Boolean(customHtml) || engineId === 'custom-html';
 
   return (
     <div
@@ -517,7 +636,7 @@ export const GameEditorView = memo(function GameEditorView({
     >
       {open && target && config && (
         <>
-          {/* Minimal Clean Header (NO permanent Fix button) */}
+          {/* Minimal Clean Header */}
           <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0B10] px-3.5 pb-2.5 pt-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
@@ -613,12 +732,14 @@ export const GameEditorView = memo(function GameEditorView({
                           {msg.text}
                         </div>
                         {msg.bugError && (
-                          <div className="mt-1 text-[11px] text-white/65">{msg.bugError}</div>
+                          <div dir="ltr" className="mt-1 truncate font-mono text-[10.5px] text-white/65">
+                            {msg.bugError}
+                          </div>
                         )}
                         {!msg.fixed ? (
                           <button
                             type="button"
-                            onClick={() => handleTriggerBugFix(msg.id)}
+                            onClick={() => handleTriggerBugFix(msg.id, msg.bugError)}
                             className="mt-3 h-9 rounded-full bg-white px-4 text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
                           >
                             رفع خطا
@@ -633,10 +754,9 @@ export const GameEditorView = memo(function GameEditorView({
                   );
                 }
 
-                // Normal / Build Agent Message
                 return (
                   <div key={msg.id} className="micro-pop flex justify-end">
-                    <div className="w-full max-w-[90%] flex flex-col gap-2">
+                    <div className="flex w-full max-w-[90%] flex-col gap-2">
                       <div
                         dir="auto"
                         className="glass-static whitespace-pre-line rounded-[20px] rounded-tl-[6px] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/92"
@@ -644,7 +764,18 @@ export const GameEditorView = memo(function GameEditorView({
                         {msg.text}
                       </div>
 
-                      {/* Modified Files List */}
+                      {msg.notice && (
+                        <div className="px-1 text-[10.5px] text-[#F59E0B]/85">{msg.notice}</div>
+                      )}
+
+                      {msg.modelUsed && (
+                        <div dir="ltr" className="flex items-center gap-1.5 px-1 font-mono text-[9.5px] text-white/40">
+                          <span>{msg.modelUsed}</span>
+                          {msg.latencyMs ? <span>· {msg.latencyMs}ms</span> : null}
+                          {msg.attempts && msg.attempts > 1 ? <span>· #{msg.attempts}</span> : null}
+                        </div>
+                      )}
+
                       {msg.modifiedFiles && msg.modifiedFiles.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 px-0.5">
                           {msg.modifiedFiles.map((file) => (
@@ -659,12 +790,12 @@ export const GameEditorView = memo(function GameEditorView({
                         </div>
                       )}
 
-                      {/* Attached Interactive Preview File Card */}
                       {msg.previewCard && (
                         <button
                           type="button"
                           onClick={() => {
                             soundService.playTick();
+                            setPreviewError(null);
                             setPreviewSeed((s) => s + 1);
                             setPreviewOpen(true);
                           }}
@@ -680,8 +811,10 @@ export const GameEditorView = memo(function GameEditorView({
                             <div className="truncate text-[13px] font-extrabold text-white">
                               {msg.previewCard.title}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[#30D158] font-semibold">
-                              فایل پیش‌نمایش آماده است
+                            <div className="mt-0.5 text-[11px] font-semibold text-[#30D158]">
+                              {msg.previewCard.engineId === 'custom-html'
+                                ? 'پیش‌نمایش تعاملی ایزوله آماده است'
+                                : 'فایل پیش‌نمایش آماده است'}
                             </div>
                           </div>
                           <span className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-[11.5px] font-extrabold text-[#09090B]">
@@ -697,7 +830,7 @@ export const GameEditorView = memo(function GameEditorView({
             </div>
           </div>
 
-          {/* Single Clean Bottom Composer (ONE large Send button, zero duplicate inside box!) */}
+          {/* Single Clean Bottom Composer */}
           <div
             className="shrink-0 border-t border-white/[0.08] bg-[#0B0B10] px-3.5 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-2.5"
             style={{
@@ -720,7 +853,7 @@ export const GameEditorView = memo(function GameEditorView({
                       void sendMessage(input);
                     }
                   }}
-                  placeholder={`به ${gameHandleTag} چی اضافه کنم یا تغییر بدم؟`}
+                  placeholder={`به ${gameHandleTag} چی اضافه کنم یا چه بازی جدیدی بسازم؟`}
                   className="prompt-input-clean max-h-24 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/40"
                 />
               </div>
@@ -737,7 +870,7 @@ export const GameEditorView = memo(function GameEditorView({
             </div>
           </div>
 
-          {/* Bottom-to-Top GPU-Only Live Preview Sheet */}
+          {/* Bottom-to-Top GPU-Only Live Preview Sheet (Hybrid Engine!) */}
           <div
             role="dialog"
             aria-label="پیش‌نمایش زنده بازی"
@@ -762,7 +895,10 @@ export const GameEditorView = memo(function GameEditorView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPreviewSeed((s) => s + 1)}
+                    onClick={() => {
+                      setPreviewError(null);
+                      setPreviewSeed((s) => s + 1);
+                    }}
                     aria-label="شروع مجدد"
                     className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer active:scale-90 transition-transform"
                   >
@@ -777,45 +913,62 @@ export const GameEditorView = memo(function GameEditorView({
                     onErrorDetected={(msg) => appendBugMessage(msg)}
                     onRetry={() => {
                       setPreviewOpen(false);
-                      void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', true);
+                      void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', {
+                        forceBugFix: true,
+                        errorText: previewError ?? undefined,
+                      });
                     }}
                   >
-                    <canvas
-                      ref={canvasRef}
-                      onPointerDown={(e) => {
-                        try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                          const r = e.currentTarget.getBoundingClientRect();
-                          engineRef.current?.triggerPrimaryDown(e.clientX - r.left, e.clientY - r.top);
-                        } catch (err) {
-                          appendBugMessage(err instanceof Error ? err.message : 'خطا در لمس بازی');
-                        }
-                      }}
-                      onPointerMove={(e) => {
-                        try {
-                          if (!engineRef.current?.triggerPrimaryMove) return;
-                          const r = e.currentTarget.getBoundingClientRect();
-                          engineRef.current.triggerPrimaryMove(e.clientX - r.left, e.clientY - r.top);
-                        } catch {
-                          // ignore transient move errors
-                        }
-                      }}
-                      onPointerUp={() => engineRef.current?.triggerPrimaryUp()}
-                      onPointerCancel={() => engineRef.current?.triggerPrimaryUp()}
-                      className="block h-full w-full touch-none cursor-pointer"
-                    />
+                    {isSandboxPreview && customHtml ? (
+                      <HybridSandboxFrame
+                        title={title || target.title}
+                        html={customHtml}
+                        paused={!previewOpen}
+                        reloadKey={previewSeed}
+                        onRuntimeError={(msg) => appendBugMessage(msg)}
+                      />
+                    ) : (
+                      <canvas
+                        ref={canvasRef}
+                        onPointerDown={(e) => {
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            const r = e.currentTarget.getBoundingClientRect();
+                            engineRef.current?.triggerPrimaryDown(e.clientX - r.left, e.clientY - r.top);
+                          } catch (err) {
+                            appendBugMessage(err instanceof Error ? err.message : 'خطا در لمس بازی');
+                          }
+                        }}
+                        onPointerMove={(e) => {
+                          try {
+                            if (!engineRef.current?.triggerPrimaryMove) return;
+                            const r = e.currentTarget.getBoundingClientRect();
+                            engineRef.current.triggerPrimaryMove(e.clientX - r.left, e.clientY - r.top);
+                          } catch {
+                            // ignore transient move errors
+                          }
+                        }}
+                        onPointerUp={() => engineRef.current?.triggerPrimaryUp()}
+                        onPointerCancel={() => engineRef.current?.triggerPrimaryUp()}
+                        className="block h-full w-full touch-none cursor-pointer"
+                      />
+                    )}
                   </ErrorBoundary>
 
                   {previewError && (
                     <div className="micro-pop absolute inset-x-3 bottom-4 z-20 flex items-center justify-between gap-2.5 rounded-[18px] border border-[#FF375F]/40 bg-[#1B0D12]/95 px-3.5 py-2.5">
-                      <span className="text-[11.5px] font-bold text-[#FF859D]">
+                      <span className="truncate text-[11.5px] font-bold text-[#FF859D]">
                         بازی یه باگی داره، می‌خوای رفعش کنم؟
                       </span>
                       <button
                         type="button"
                         onClick={() => {
+                          const err = previewError;
                           setPreviewOpen(false);
-                          void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', true);
+                          void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', {
+                            forceBugFix: true,
+                            errorText: err,
+                          });
                         }}
                         className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
                       >
@@ -825,7 +978,6 @@ export const GameEditorView = memo(function GameEditorView({
                   )}
                 </div>
 
-                {/* Bottom Action Bar inside Preview */}
                 <div className="flex shrink-0 gap-2 border-t border-white/[0.08] bg-[#0B0B10] px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-3">
                   <button
                     type="button"
@@ -846,7 +998,6 @@ export const GameEditorView = memo(function GameEditorView({
             )}
           </div>
 
-          {/* Bilingual 2-Step Pre-Build Question Flow (new game first build prompt ONLY) */}
           <PreBuildQuestionFlow
             open={qaOpen}
             language={qaLang}
@@ -856,7 +1007,7 @@ export const GameEditorView = memo(function GameEditorView({
               setPendingBuildResponse(null);
               onToast('در صورت نیاز دوباره برام بنویس');
             }}
-            onComplete={handleCompleteQa}
+            onComplete={(ans) => void handleCompleteQa(ans)}
           />
         </>
       )}

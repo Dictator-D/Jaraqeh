@@ -395,7 +395,7 @@ class PerfMonitor {
   public formatDiagnosticReport(): string {
     const s = this.getSnapshot();
     const lines = [
-      'jaraqeh Performance Diagnostic Report (V4.4)',
+      'jaraqeh Performance Diagnostic Report (V4.5)',
       `Display Target: ${s.detectedRefreshHz}Hz (${s.targetFrameMs}ms)`,
       `Active Context: ${s.activeContextLabel} (${s.activeContext}) | rAF Tasks: ${s.activeTaskCount}`,
       `Instant FPS: ${s.fps} | Avg FPS: ${s.avgFps} | 1% Low: ${s.onePercentLowFps}`,

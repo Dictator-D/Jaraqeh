@@ -20,6 +20,7 @@ import { hapticService } from '../services/hapticService';
 import { sanitizeAndFixConfig, validateAndDiagnoseGame } from '../services/errorDetector';
 import { normalizeRemixTitle } from '../services/titleUtils';
 import { AvatarArtwork } from './GamePosterArtwork';
+import { HybridSandboxFrame } from './HybridSandboxFrame';
 
 function normalizeDisplayTitle(title: string): string {
   return normalizeRemixTitle(title);
@@ -325,11 +326,12 @@ export const FeedGameCard = memo(function FeedGameCard({
         data-game-status={status}
       >
         {game.engineId === 'custom-html' && game.customHtml ? (
-          <iframe
+          <HybridSandboxFrame
             title={game.title}
-            sandbox="allow-scripts"
-            srcDoc={game.customHtml}
-            className="h-full w-full border-0 bg-white"
+            html={game.customHtml}
+            paused={isPaused || status === 'gameover'}
+            reloadKey={recoverySeed}
+            onRuntimeError={(msg) => setDetectedError(msg)}
           />
         ) : (
           <canvas

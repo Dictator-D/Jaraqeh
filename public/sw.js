@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'jaraqeh-shell-v4.4.0';
+const CACHE_VERSION = 'jaraqeh-shell-v4.5.0';
 const APP_SHELL_URLS = [
   './',
   './index.html',
