@@ -2,19 +2,22 @@
 <html lang="fa" dir="rtl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>جرقه — jaraqeh</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>دانلود وب‌اپ جرقه — jaraqeh</title>
     <meta
       name="description"
-      content="جرقه؛ بازی‌های کوتاه، ریمیکس قوانین، ساخت بازی در استودیو و رقابت با رفقا."
+      content="جرقه — دنیای بازی‌های کوتاه و لمسی. بچرخ، با چت ریمیکس و بازی بساز و با رفقات کل‌کل کن."
     />
-    <meta property="og:title" content="جرقه — jaraqeh" />
+    <meta property="og:title" content="دانلود وب‌اپ جرقه — jaraqeh" />
     <meta
       property="og:description"
-      content="بچرخ بین بازی‌های کوتاه، قانون‌ها را به دلخواه عوض کن و رکورد بزن."
+      content="بچرخ بین بازی‌های کوتاه، با یه پیام ریمیکس کن و رکورد بزن."
     />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#070709" />
+    <meta name="theme-color" content="#050507" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -22,27 +25,29 @@
     <link rel="manifest" href="../manifest.webmanifest" />
     <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="../icon-192.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <!-- Early capture of beforeinstallprompt so the native install prompt is never missed -->
     <script>
       window.__jaraqehInstallPrompt = null;
       window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
         window.__jaraqehInstallPrompt = e;
-        window.dispatchEvent(new CustomEvent('jaraqeh:prompt-ready'));
+        window.dispatchEvent(new CustomEvent('jaraqeh:install-ready'));
       });
     </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@500;700&family=Vazirmatn:wght@400;500;600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="../src/download/download.css" />
   </head>
   <body>
-    <div class="shell">
-      <header class="topbar">
-        <a href="../" class="brand" aria-label="جرقه">
+    <div class="ambient-bg" aria-hidden="true"></div>
+
+    <div class="page-wrap">
+      <!-- Top Header with Interlocking Wordmark -->
+      <header class="site-header">
+        <a href="../" class="brand-link" aria-label="ورود به جرقه">
           <svg
             role="img"
             aria-label="jaraqeh"
@@ -50,116 +55,218 @@
             fill="none"
             stroke-linecap="round"
             stroke-linejoin="round"
-            style="height: 30px; width: auto; direction: ltr"
+            style="height: 28px; width: auto; direction: ltr"
           >
             <g transform="rotate(-5 21 30)">
-              <path d="M 22 20 L 22 39 C 22 45.8 15.8 48.2 10.6 45.2" stroke="#070709" stroke-width="12.6" />
+              <path d="M 22 20 L 22 39 C 22 45.8 15.8 48.2 10.6 45.2" stroke="#000000" stroke-width="12.6" />
               <path d="M 22 20 L 22 39 C 22 45.8 15.8 48.2 10.6 45.2" stroke="#F5F5F7" stroke-width="7.4" />
-              <circle cx="22" cy="9.2" r="4.6" fill="#FF375F" stroke="#070709" stroke-width="2.8" />
+              <circle cx="22" cy="9.2" r="4.6" fill="#FF375F" stroke="#000000" stroke-width="2.8" />
             </g>
             <g transform="rotate(3.5 41 30)">
-              <circle cx="40.5" cy="30" r="8.6" stroke="#070709" stroke-width="12.6" />
-              <path d="M 49.1 21.4 L 49.1 38.6" stroke="#070709" stroke-width="12.6" />
+              <circle cx="40.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 49.1 21.4 L 49.1 38.6" stroke="#000000" stroke-width="12.6" />
               <circle cx="40.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
               <path d="M 49.1 21.4 L 49.1 38.6" stroke="#F5F5F7" stroke-width="7.4" />
             </g>
             <g transform="rotate(-3.5 66 29)">
-              <path d="M 61.5 21.4 L 61.5 38.6 M 61.5 28.5 C 61.5 22.8 66 20.8 71.8 21.8" stroke="#070709" stroke-width="12.6" />
+              <path d="M 61.5 21.4 L 61.5 38.6 M 61.5 28.5 C 61.5 22.8 66 20.8 71.8 21.8" stroke="#000000" stroke-width="12.6" />
               <path d="M 61.5 21.4 L 61.5 38.6 M 61.5 28.5 C 61.5 22.8 66 20.8 71.8 21.8" stroke="#F5F5F7" stroke-width="7.4" />
             </g>
             <g transform="rotate(3 88 30)">
-              <circle cx="87.5" cy="30" r="8.6" stroke="#070709" stroke-width="12.6" />
-              <path d="M 96.1 21.4 L 96.1 38.6" stroke="#070709" stroke-width="12.6" />
+              <circle cx="87.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 96.1 21.4 L 96.1 38.6" stroke="#000000" stroke-width="12.6" />
               <circle cx="87.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
               <path d="M 96.1 21.4 L 96.1 38.6" stroke="#F5F5F7" stroke-width="7.4" />
             </g>
             <g transform="rotate(-2.5 117 31)">
-              <circle cx="116.5" cy="30" r="8.6" stroke="#070709" stroke-width="12.6" />
-              <path d="M 125.1 21.4 L 125.1 46.2" stroke="#070709" stroke-width="12.6" />
+              <circle cx="116.5" cy="30" r="8.6" stroke="#000000" stroke-width="12.6" />
+              <path d="M 125.1 21.4 L 125.1 46.2" stroke="#000000" stroke-width="12.6" />
               <circle cx="116.5" cy="30" r="8.6" stroke="#F5F5F7" stroke-width="7.4" />
               <path d="M 125.1 21.4 L 125.1 46.2" stroke="#F5F5F7" stroke-width="7.4" />
             </g>
             <g transform="rotate(3 145.5 30)">
-              <path d="M 137.4 29.6 L 154.2 29.6 C 154.2 23.8 150.4 21 145.6 21 C 140.4 21 136.8 24.8 136.8 30 C 136.8 35.4 140.6 38.8 146 38.8 C 149.4 38.8 152 37.6 153.6 35.7" stroke="#070709" stroke-width="12.4" />
+              <path d="M 137.4 29.6 L 154.2 29.6 C 154.2 23.8 150.4 21 145.6 21 C 140.4 21 136.8 24.8 136.8 30 C 136.8 35.4 140.6 38.8 146 38.8 C 149.4 38.8 152 37.6 153.6 35.7" stroke="#000000" stroke-width="12.4" />
               <path d="M 137.4 29.6 L 154.2 29.6 C 154.2 23.8 150.4 21 145.6 21 C 140.4 21 136.8 24.8 136.8 30 C 136.8 35.4 140.6 38.8 146 38.8 C 149.4 38.8 152 37.6 153.6 35.7" stroke="#F5F5F7" stroke-width="7.2" />
             </g>
             <g transform="rotate(-2.5 175 27)">
-              <path d="M 166.8 11.8 L 166.8 38.6 M 166.8 28.6 C 166.8 22.8 171.2 20.8 176.2 20.8 C 181 20.8 184 23.8 184 29.2 L 184 38.6" stroke="#070709" stroke-width="12.6" />
+              <path d="M 166.8 11.8 L 166.8 38.6 M 166.8 28.6 C 166.8 22.8 171.2 20.8 176.2 20.8 C 181 20.8 184 23.8 184 29.2 L 184 38.6" stroke="#000000" stroke-width="12.6" />
               <path d="M 166.8 11.8 L 166.8 38.6 M 166.8 28.6 C 166.8 22.8 171.2 20.8 176.2 20.8 C 181 20.8 184 23.8 184 29.2 L 184 38.6" stroke="#F5F5F7" stroke-width="7.4" />
             </g>
           </svg>
         </a>
-        <a href="../" class="topbar-link">ورود</a>
+
+        <a href="../" class="header-link">باز کردن</a>
       </header>
 
-      <main class="content">
-        <section class="hero reveal">
-          <div class="app-icon-wrap">
-            <img src="../icon-192.png" alt="آیکون جرقه" width="76" height="76" class="app-icon" />
-          </div>
-
-          <h1 class="headline">
-            یک اسکرول تا بازی بعدی.
-            <span>یک جمله تا ساخت بازی خودت.</span>
+      <!-- Hero Section (V4.1 rich layout restored with natural Persian copy) -->
+      <main class="hero-grid">
+        <section class="hero-copy fade-up">
+          <h1 class="hero-title">
+            دنیای بازی‌های کوتاه،
+            <span class="hero-accent">همیشه توی جیبت.</span>
           </h1>
 
-          <p class="lead">
-            جرقه جایی است برای چرخیدن بین بازی‌های کوتاه، دستکاری کردن قانون‌ها، ساختن ایده تازه در استودیو و کل‌کل سر رکورد با رفقا.
+          <p class="hero-desc">
+            بچرخ بین مینی‌گیم‌های سریع و خوش‌دست، با چند کلمه توی چت قوانین و رنگ‌ولعابشون رو عوض کن،
+            کاور خودت رو بذار و با رفقات سر رکورد جدید کل‌کل کن.
           </p>
 
-          <div class="actions">
-            <button id="install-btn" type="button" class="btn-download">
+          <!-- Primary Install CTA + Secondary Web Link -->
+          <div class="cta-group">
+            <button id="install-btn" type="button" class="btn-primary">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 11 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
               <span id="install-btn-label">دانلود وب‌اپ</span>
             </button>
-            <a id="browser-link" href="../" class="link-quiet">ورود از مرورگر</a>
+
+            <a id="browser-link" href="../" class="btn-secondary">
+              ورود در مرورگر
+            </a>
           </div>
 
-          <p id="status-note" class="status-note" aria-live="polite"></p>
+          <p id="install-status" class="status-line" aria-live="polite">
+            روی صفحه اصلی گوشی اضافه میشه تا با یه تپ بازش کنی.
+          </p>
 
-          <div id="guide-panel" class="guide-panel" hidden>
-            <div class="guide-top">
-              <strong id="guide-title">راهنمای کوتاه نصب</strong>
-              <button id="guide-close" type="button" class="guide-dismiss" aria-label="بستن">✕</button>
+          <!-- Clean Contextual Guide Card (only shown when native prompt isn't available on tap) -->
+          <div id="guide-card" class="guide-card" hidden>
+            <div class="guide-head">
+              <strong id="guide-title">راهنمای افزودن به صفحه اصلی</strong>
+              <button id="guide-close" type="button" class="guide-close" aria-label="بستن">✕</button>
             </div>
-            <ol id="guide-list" class="guide-list"></ol>
-            <button id="copy-btn" type="button" class="btn-copy">
-              <span id="copy-btn-label">کپی لینک صفحه</span>
-            </button>
+            <ol id="guide-steps" class="guide-steps"></ol>
+            <div class="guide-actions">
+              <button id="copy-link-btn" type="button" class="btn-copy">
+                <span id="copy-link-label">کپی لینک صفحه</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Editorial Highlight Strip -->
+          <div class="meta-strip">
+            <div class="meta-item">
+              <span class="meta-val">ساده و سریع</span>
+              <span class="meta-lbl">بدون شلوغی</span>
+            </div>
+            <div class="meta-sep" aria-hidden="true"></div>
+            <div class="meta-item">
+              <span class="meta-val">ریمیکس با چت</span>
+              <span class="meta-lbl">به سبک خودت</span>
+            </div>
+            <div class="meta-sep" aria-hidden="true"></div>
+            <div class="meta-item">
+              <span class="meta-val">کل‌کل با رفقا</span>
+              <span class="meta-lbl">لینک و رکورد</span>
+            </div>
           </div>
         </section>
 
-        <section class="highlights reveal reveal-delay" aria-label="چه خبر است">
-          <article class="card">
-            <span class="card-num">۰۱</span>
-            <h2>بچرخ و بازی کن</h2>
-            <p>بدون انتظار و بدون منوهای شلوغ؛ هر حرکت به سمت بالا تو را می‌برد سراغ یک بازی کوتاه و سرگرم‌کننده.</p>
-          </article>
+        <!-- Refined V4.1 Phone Mockup -->
+        <aside class="mockup-col fade-up fade-delay" aria-hidden="true">
+          <div class="phone-frame">
+            <div class="phone-notch"></div>
+            <div class="phone-screen">
+              <div class="mock-header">
+                <span class="mock-word">jaraqeh</span>
+                <span class="mock-tabs">
+                  <span class="mock-tab active">برای تو</span>
+                  <span class="mock-tab">داغ‌ها</span>
+                </span>
+              </div>
 
-          <article class="card">
-            <span class="card-num">۰۲</span>
-            <h2>قانون‌ها را عوض کن</h2>
-            <p>روی هر بازی دکمه ریمیکس را بزن و با یک جمله ساده سرعت، رنگ، سختی یا اندازه آبجکت‌ها را به سلیقه خودت تغییر بده.</p>
-          </article>
+              <div class="mock-stage">
+                <div class="mock-hud-row">
+                  <span class="mock-pill">۱,۴۲۰</span>
+                  <span class="mock-pill">توپ جرقه</span>
+                </div>
+                <div class="mock-bricks">
+                  <span style="background:#FF375F"></span>
+                  <span style="background:#F59E0B"></span>
+                  <span style="background:#8B5CF6"></span>
+                  <span style="background:#30D158"></span>
+                </div>
+                <div class="mock-bricks row-2">
+                  <span style="background:#0A84FF"></span>
+                  <span style="background:#FF375F"></span>
+                  <span style="background:#FFD60A"></span>
+                </div>
+                <div class="mock-ball-trail"></div>
+                <div class="mock-ball"></div>
+                <div class="mock-paddle"></div>
+              </div>
 
-          <article class="card">
-            <span class="card-num">۰۳</span>
-            <h2>بساز و بفرست برای رفقا</h2>
-            <p>در استودیوی جرقه ایده‌ات را بنویس یا یک قالب آماده بردار، ذخیره کن و لینک نسخه‌ی خودت را برای کل‌کل بفرست.</p>
-          </article>
-        </section>
+              <div class="mock-footer">
+                <div class="mock-creator">
+                  <span class="mock-avatar"></span>
+                  <div>
+                    <div class="mock-name">توپ جرقه</div>
+                    <div class="mock-sub">ساخته شده با @player_jaraqeh</div>
+                  </div>
+                </div>
+                <span class="mock-remix-pill">ریمیکس</span>
+              </div>
 
-        <section class="closing reveal reveal-delay-2">
-          <div class="closing-box">
-            <h2>آماده رکورد زدن؟</h2>
-            <p>مستقیم روی صفحه اصلی گوشی‌ات بنشیند و هر وقت خواستی با یک لمس باز شود.</p>
-            <a href="../" class="closing-link">رفتن به جرقه</a>
+              <div class="mock-dock">
+                <span class="dock-dot active"></span>
+                <span class="dock-dot"></span>
+                <span class="dock-dot plus">+</span>
+                <span class="dock-dot"></span>
+              </div>
+            </div>
           </div>
-        </section>
+        </aside>
       </main>
 
-      <footer class="footer">
-        <span>جرقه · jaraqeh</span>
-        <a href="../">شروع بازی</a>
+      <!-- Features Grid (V4.1 depth + human copy) -->
+      <section class="features-grid fade-up fade-delay-2" aria-label="تجربه جرقه">
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2v20M2 12h20" />
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+          </div>
+          <h2>چرخیدن بین بازی‌های کوتاه</h2>
+          <p>
+            با یک حرکت از یه بازی بری سراغ بازی بعدی؛ مناسب وقت‌های استراحت و لحظه‌هایی که حوصله بازی‌های طولانی رو نداری.
+          </p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+          <h2>ریمیکس و ساخت بازی با چت</h2>
+          <p>
+            لازم نیست چیزی بلد باشی؛ فقط بنویس سرعت بیشتر شه، تمش عوض شه یا قوانینش سخت‌تر شه تا نسخه خودت ساخته بشه.
+          </p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3" />
+              <circle cx="6" cy="12" r="3" />
+              <circle cx="18" cy="19" r="3" />
+              <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+            </svg>
+          </div>
+          <h2>کل‌کل و اشتراک با رفقا</h2>
+          <p>
+            نسخه ریمیکس‌شده و رکوردت رو مستقیم با یه لینک بفرست برای دوستات تا ببینن می‌تونن ازت جلو بزنن یا نه.
+          </p>
+        </article>
+      </section>
+
+      <!-- Minimal Footer -->
+      <footer class="site-footer">
+        <span>جرقه — jaraqeh</span>
+        <a href="../" class="footer-link">ورود به برنامه</a>
       </footer>
     </div>
 

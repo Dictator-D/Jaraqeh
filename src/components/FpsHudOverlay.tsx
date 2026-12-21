@@ -5,7 +5,13 @@ import { perfMonitor } from '../services/perfMonitor';
  * Zero-Rerender Floating Live FPS HUD Pill (ARCH-TELEMETRY-RING)
  * Updates strictly via direct DOM refs every 250ms with zero React state churn.
  */
-export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible: boolean }) {
+export const FpsHudOverlay = memo(function FpsHudOverlay({
+  visible,
+  topMode = false,
+}: {
+  visible: boolean;
+  topMode?: boolean;
+}) {
   const fpsValRef = useRef<HTMLSpanElement | null>(null);
   const msValRef = useRef<HTMLSpanElement | null>(null);
   const ctxValRef = useRef<HTMLSpanElement | null>(null);
@@ -36,7 +42,7 @@ export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible:
     };
 
     paint();
-    const id = window.setInterval(paint, 250);
+    const id = window.setInterval(paint, 300);
     return () => window.clearInterval(id);
   }, [visible]);
 
@@ -46,10 +52,17 @@ export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible:
     <div
       aria-hidden="true"
       className="pointer-events-none absolute z-[90] flex justify-end"
-      style={{
-        bottom: 'calc(env(safe-area-inset-bottom) + 78px)',
-        right: '12px',
-      }}
+      style={
+        topMode
+          ? {
+              top: 'calc(env(safe-area-inset-top) + 60px)',
+              right: '12px',
+            }
+          : {
+              bottom: 'calc(env(safe-area-inset-bottom) + 78px)',
+              right: '12px',
+            }
+      }
     >
       <div
         dir="ltr"

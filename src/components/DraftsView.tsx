@@ -192,7 +192,7 @@ const DraftCardRow = memo(function DraftCardRow({
             <span>{draft.category}</span>
           </div>
           <p className="mt-1 truncate text-[11.5px] text-white/60">{draft.caption}</p>
-          <div className="mt-2 flex items-center gap-1.5">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                 draft.isPublished
@@ -202,17 +202,17 @@ const DraftCardRow = memo(function DraftCardRow({
             >
               {draft.isPublished ? 'منتشر شده' : 'پیش‌نویس خصوصی'}
             </span>
-            {!draft.isPublished && (
-              <button
-                type="button"
-                disabled={phase !== 'idle'}
-                onClick={() => onPublish(draft)}
-                className="rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
-              >
-                انتشار در فید
-              </button>
-            )}
           </div>
+          {!draft.isPublished && (
+            <button
+              type="button"
+              disabled={phase !== 'idle'}
+              onClick={() => onPublish(draft)}
+              className="liquid-glass-bright mt-2.5 flex h-9 w-full items-center justify-center rounded-full text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-50 will-change-transform"
+            >
+              انتشار در فید
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-col gap-1.5">

@@ -33,6 +33,7 @@ import { ShareSheet } from './components/ShareSheet';
 import { SettingsView } from './components/SettingsView';
 import { CreateStudioSheet, type StudioTab } from './components/CreateStudioSheet';
 import { GameEditorView, type EditorSubmitPayload, type EditorTarget } from './components/GameEditorView';
+import { PublishSheet } from './components/PublishSheet';
 import { CommentsSheet } from './components/CommentsSheet';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { CreatorModal } from './components/CreatorModal';
@@ -42,6 +43,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastHost } from './components/ToastHost';
 import { FpsHudOverlay } from './components/FpsHudOverlay';
 import { generateAutoCover } from './services/coverService';
+import { normalizeRemixTitle } from './services/titleUtils';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
@@ -92,6 +94,18 @@ export default function App() {
   const [selectedGame, setSelectedGame] = useState<GameItem | null>(null);
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [studioInitialTab, setStudioInitialTab] = useState<StudioTab>('prompt');
+  const [publishTarget, setPublishTarget] = useState<{
+    draftId?: string;
+    title: string;
+    caption: string;
+    hint: string;
+    engineId: GameItem['engineId'];
+    posterVariant: string;
+    coverImage?: string;
+    category: GameItem['category'];
+    config: GameItem['config'];
+    isRemix?: boolean;
+  } | null>(null);
   const [selectedCreatorHandle, setSelectedCreatorHandle] = useState<string | null>(null);
   const [isPageHidden, setIsPageHidden] = useState(() =>
     typeof document !== 'undefined' ? document.hidden : false
@@ -338,7 +352,8 @@ export default function App() {
     activeSheet === 'quests' ||
     activeSheet === 'history';
 
-  const isAnyOverlayOpen = isBottomSheetOpen || drawerOpen || activeSheet === 'settings';
+  const isAnyOverlayOpen =
+    isBottomSheetOpen || Boolean(publishTarget) || drawerOpen || activeSheet === 'settings';
 
   const isFeedPaused =
     isAnyOverlayOpen || drawerClosingHold || activeTab !== 'feed' || isPageHidden;
@@ -584,22 +599,90 @@ export default function App() {
     [user.handle, showToast]
   );
 
+  const handleAutoSaveDraft = useCallback(
+    (payload: EditorSubmitPayload): string => {
+      const stamp = Date.now();
+      const draftId = payload.existingDraftId || `draft-${stamp}`;
+      const cleanTitle = normalizeRemixTitle(payload.title, payload.isRemix);
+      const coverImage =
+        payload.coverImage ||
+        generateAutoCover(cleanTitle, payload.category, payload.config, payload.engineId);
+
+      const savedDraft: DraftItem = {
+        id: draftId,
+        title: cleanTitle,
+        engineId: payload.engineId,
+        posterVariant: payload.posterVariant,
+        coverImage,
+        category: payload.category,
+        caption: payload.caption,
+        hint: payload.hint,
+        config: payload.config,
+        updatedAt: stamp,
+        isPublished: false,
+        buildStatus: 'ready',
+        buildProgress: 100,
+        buildStageLabel: 'آماده اجرا',
+        buildPrompt: payload.buildPrompt,
+        creatorHandle: user.handle,
+        isRemix: payload.isRemix,
+        sourceGameId: payload.sourceGameId,
+        firstPromptAsked: payload.firstPromptAsked,
+      };
+
+      setDrafts((prev) => {
+        const exists = prev.some((d) => d.id === draftId);
+        const next = exists
+          ? prev.map((d) => (d.id === draftId ? savedDraft : d))
+          : [savedDraft, ...prev];
+        storageService.setDrafts(next);
+        return next;
+      });
+      return draftId;
+    },
+    [user.handle]
+  );
+
   const handlePublishDraft = useCallback(
     (draft: DraftItem) => {
       if (draft.buildStatus === 'building') return;
-      const stamp = Date.now();
-      const coverImage =
-        draft.coverImage ||
-        generateAutoCover(draft.title, draft.category, draft.config, draft.engineId);
-      const publishedGame: GameItem = {
-        id: `pub-${draft.id}-${stamp}`,
-        engineId: draft.engineId,
-        posterVariant: draft.posterVariant,
-        coverImage,
-        title: draft.title,
+      soundService.playTick();
+      setPublishTarget({
+        draftId: draft.id,
+        title: normalizeRemixTitle(draft.title, draft.isRemix),
         caption: draft.caption || `ساخته‌شده توسط @${user.handle}`,
         hint: draft.hint,
+        engineId: draft.engineId,
+        posterVariant: draft.posterVariant,
+        coverImage: draft.coverImage,
         category: draft.category,
+        config: draft.config,
+        isRemix: draft.isRemix,
+      });
+    },
+    [user.handle]
+  );
+
+  const handleConfirmPublish = useCallback(
+    (finalData: { draftId?: string; title: string; coverImage?: string }) => {
+      if (!publishTarget) return;
+      const stamp = Date.now();
+      const cleanTitle = normalizeRemixTitle(finalData.title, publishTarget.isRemix);
+      const coverImage =
+        finalData.coverImage ||
+        publishTarget.coverImage ||
+        generateAutoCover(cleanTitle, publishTarget.category, publishTarget.config, publishTarget.engineId);
+      const pubGameId = `pub-${finalData.draftId ?? 'game'}-${stamp}`;
+
+      const publishedGame: GameItem = {
+        id: pubGameId,
+        engineId: publishTarget.engineId,
+        posterVariant: publishTarget.posterVariant,
+        coverImage,
+        title: cleanTitle,
+        caption: publishTarget.caption || `ساخته‌شده توسط @${user.handle}`,
+        hint: publishTarget.hint,
+        category: publishTarget.category,
         creatorHandle: user.handle,
         creatorName: user.displayName,
         creatorVerified: user.verified,
@@ -607,34 +690,48 @@ export default function App() {
         likes: 0,
         commentsCount: 0,
         remixes: 0,
-        livePlayers: 14,
+        livePlayers: 16,
         challengeCode: `JRQ-${Math.floor(100 + Math.random() * 899)}`,
-        config: draft.config,
-        isRemix: draft.isRemix,
+        config: publishTarget.config,
+        isRemix: publishTarget.isRemix,
         isUserCreated: true,
-        customHtml: draft.customHtml,
+        isPublishing: true,
         createdAt: stamp,
       };
-      setGames((prev) => {
-        const next = [publishedGame, ...prev];
-        storageService.setCustomGames(next.filter((g) => g.isUserCreated));
-        return next;
-      });
-      setDrafts((prev) => {
-        const next = prev.map((d) =>
-          d.id === draft.id ? { ...d, isPublished: true, coverImage, updatedAt: stamp } : d
-        );
-        storageService.setDrafts(next);
-        return next;
-      });
+
+      setGames((prev) => [publishedGame, ...prev]);
+      if (finalData.draftId) {
+        setDrafts((prev) => {
+          const next = prev.map((d) =>
+            d.id === finalData.draftId
+              ? { ...d, title: cleanTitle, coverImage, isPublished: true, updatedAt: stamp }
+              : d
+          );
+          storageService.setDrafts(next);
+          return next;
+        });
+      }
+
+      setPublishTarget(null);
+      setEditorTarget(null);
       setActiveSheet(null);
       setPlaylistFilter('all');
       setCurrentIndex(0);
       setActiveTab('feed');
-      soundService.playBonus();
-      showToast(`«${draft.title}» در فید منتشر شد`);
+      showToast(`«${cleanTitle}» در حال منتشر شدن در فید...`);
+
+      window.setTimeout(() => {
+        setGames((prev) => {
+          const next = prev.map((g) => (g.id === pubGameId ? { ...g, isPublishing: false } : g));
+          storageService.setCustomGames(next.filter((g) => g.isUserCreated));
+          storageService.flushNow();
+          return next;
+        });
+        soundService.playBonus();
+        showToast(`«${cleanTitle}» روی فید منتشر شد!`);
+      }, 1150);
     },
-    [user, showToast]
+    [publishTarget, user, showToast]
   );
 
   const handlePlayDraft = useCallback(
@@ -1072,15 +1169,16 @@ export default function App() {
           />
         </ErrorBoundary>
 
-        {/* Standalone Loopit-style Game & Remix Editor (NO instant apply / NO direct feed publish) */}
-        <ErrorBoundary fallbackTitle="ادیتور بازی متوقف شد" actionLabel="رفع خطا" onRetry={handleCloseSheet}>
+        {/* Agentic Chat Game & Remix Editor (V4.4) */}
+        <ErrorBoundary fallbackTitle="چت ادیتور متوقف شد" actionLabel="رفع خطا" onRetry={handleCloseSheet}>
           <GameEditorView
             open={activeSheet === 'editor'}
             target={editorTarget}
             springEnabled={springEnabled}
             userHandle={user.handle}
             onClose={handleCloseSheet}
-            onQueueBuild={handleQueueBuild}
+            onAutoSaveDraft={handleAutoSaveDraft}
+            onOpenPublish={(payload) => setPublishTarget(payload)}
             onToast={showToast}
           />
         </ErrorBoundary>
@@ -1300,11 +1398,27 @@ export default function App() {
           />
         </ErrorBoundary>
 
+        {/* Finalize Title & Cover Publish Sheet */}
+        <ErrorBoundary fallbackTitle="انتشار متوقف شد" onRetry={() => setPublishTarget(null)}>
+          <PublishSheet
+            open={Boolean(publishTarget)}
+            target={publishTarget}
+            springEnabled={springEnabled}
+            userHandle={user.handle}
+            onClose={() => setPublishTarget(null)}
+            onConfirmPublish={handleConfirmPublish}
+            onToast={showToast}
+          />
+        </ErrorBoundary>
+
         {/* Isolated Event-Bus Toast Host */}
         <ToastHost />
 
-        {/* Live Floating FPS & Telemetry HUD (Zero React Re-renders) */}
-        <FpsHudOverlay visible={settings.showFpsHud} />
+        {/* Live Floating FPS & Telemetry HUD (Zero React Re-renders, never overlaps bottom chat controls) */}
+        <FpsHudOverlay
+          visible={settings.showFpsHud}
+          topMode={activeSheet === 'editor' || activeSheet === 'create' || Boolean(publishTarget)}
+        />
         </div>
       </div>
     </MotionConfig>

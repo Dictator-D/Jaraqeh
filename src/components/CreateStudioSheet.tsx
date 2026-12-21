@@ -306,16 +306,28 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
     setIsPreparingQa(true);
     try {
       const seed = createGameFromPrompt(trimmed, interactionMode);
-      const qa = await preBuildQuestionService.generateQuestions({
-        promptText: trimmed,
-        source: 'studio',
-        engineId: seed.engineId,
-      });
-      setPendingSeed(seed);
-      setQaLang(qa.language);
-      setQaQuestions(qa.questions);
-      setQaOpen(true);
+      const hint =
+        seed.engineId === 'spark-bounce'
+          ? 'بکش یا ضربه بزن'
+          : seed.engineId === 'flux-pop'
+            ? 'هم‌رنگ حلقه رو بترکون'
+            : 'ضربه بزن و امتیاز بگیر';
+
       soundService.playTick();
+      setPrompt('');
+      onOpenEditorTarget({
+        source: 'template',
+        id: `studio-${Date.now()}`,
+        title: seed.title,
+        caption: seed.caption,
+        hint,
+        engineId: seed.engineId,
+        posterVariant: seed.posterVariant,
+        category: seed.category,
+        config: seed.config,
+        firstPromptAsked: false,
+        initialPrompt: trimmed,
+      });
     } finally {
       setIsPreparingQa(false);
     }

@@ -82,6 +82,7 @@ export interface GameItem {
   config: GameConfig;
   isUserCreated?: boolean;
   isRemix?: boolean;
+  isPublishing?: boolean;
   customHtml?: string;
   createdAt: number;
 }

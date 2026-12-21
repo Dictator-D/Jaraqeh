@@ -17,6 +17,7 @@ import {
   INITIAL_SETTINGS,
   INITIAL_USER,
 } from '../data/initialData';
+import { normalizeRemixTitle } from './titleUtils';
 
 /**
  * In-Memory Hot Cache & Idle Write-Behind Persistence (ARCH-WRITE-BEHIND-STORAGE)
@@ -130,12 +131,16 @@ class WriteBehindStorageService {
       ...readJsonSafe<Partial<UserProfile>>(KEYS.user, {}),
     });
     const rawDrafts = readJsonSafe<DraftItem[]>(KEYS.drafts, [...INITIAL_DRAFTS]);
-    const cleanDrafts = rawDrafts.filter((d) => (d.engineId as string) !== 'asphalt-apex');
+    const cleanDrafts = rawDrafts
+      .filter((d) => (d.engineId as string) !== 'asphalt-apex')
+      .map((d) => ({ ...d, title: normalizeRemixTitle(d.title, d.isRemix) }));
     this.cache.set(KEYS.drafts, cleanDrafts.length > 0 ? cleanDrafts : [...INITIAL_DRAFTS]);
     const rawCustomGames = readJsonSafe<GameItem[]>(KEYS.customGames, []);
     this.cache.set(
       KEYS.customGames,
-      rawCustomGames.filter((g) => (g.engineId as string) !== 'asphalt-apex')
+      rawCustomGames
+        .filter((g) => (g.engineId as string) !== 'asphalt-apex')
+        .map((g) => ({ ...g, title: normalizeRemixTitle(g.title, g.isRemix) }))
     );
     this.cache.set(
       KEYS.history,

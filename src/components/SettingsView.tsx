@@ -564,7 +564,7 @@ export const SettingsView = memo(function SettingsView({
             <div className="flex flex-col items-center gap-1.5 pb-4 opacity-50">
               <JaraqehWordmark height={26} />
               <span dir="ltr" className="text-[11px] font-medium tabular-nums text-white/75">
-                v 3.0.0
+                v 4.4.0
               </span>
             </div>
           </div>

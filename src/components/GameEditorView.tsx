@@ -5,14 +5,11 @@ import type {
   GameItem,
   TweakableMiniGameEngine,
 } from '../types/app';
-import { copyTextSafe, PALETTES_BY_ENGINE, toPersianDigits } from '../data/initialData';
 import { createMiniGameEngine } from '../games/registry';
-import { encodeRemixShareUrl, type SoundMood } from '../services/promptMutator';
 import {
-  formatGameHandleTag,
-  getQuickPromptsForGame,
-  remixPromptAdapter,
-} from '../services/remixPromptAdapter';
+  agentChatService,
+  type AgentChatResponse,
+} from '../services/agentChatService';
 import {
   applyPreBuildAnswers,
   preBuildQuestionService,
@@ -20,13 +17,15 @@ import {
   type PreBuildQuestion,
   type PromptLanguage,
 } from '../services/preBuildQuestionService';
-import { compressCoverFile, generateAutoCover } from '../services/coverService';
-import { sanitizeAndFixConfig, validateAndDiagnoseGame } from '../services/errorDetector';
+import { formatGameHandleTag } from '../services/remixPromptAdapter';
+import { generateAutoCover } from '../services/coverService';
+import { validateAndDiagnoseGame } from '../services/errorDetector';
+import { normalizeRemixTitle } from '../services/titleUtils';
 import { soundService } from '../services/soundService';
+import { useVisualViewportInset } from '../hooks/useVisualViewportInset';
 import {
-  CheckIcon,
+  ArrowUpIcon,
   CloseIcon,
-  LinkIcon,
   PlayIcon,
   RestartIcon,
 } from './Icons';
@@ -47,6 +46,7 @@ export interface EditorTarget {
   config: GameConfig;
   sourceGameId?: string;
   firstPromptAsked?: boolean;
+  initialPrompt?: string;
 }
 
 export interface EditorSubmitPayload {
@@ -65,106 +65,351 @@ export interface EditorSubmitPayload {
   firstPromptAsked: boolean;
 }
 
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'agent' | 'thinking' | 'bug';
+  text: string;
+  thinkingSteps?: string[];
+  activeStepIndex?: number;
+  modifiedFiles?: string[];
+  previewCard?: {
+    title: string;
+    coverImage?: string;
+    posterVariant: string;
+    config: GameConfig;
+  };
+  bugError?: string;
+  fixed?: boolean;
+}
+
 interface GameEditorViewProps {
   open: boolean;
   target: EditorTarget | null;
   springEnabled: boolean;
   userHandle: string;
   onClose: () => void;
-  onQueueBuild: (payload: EditorSubmitPayload) => void;
+  onAutoSaveDraft: (payload: EditorSubmitPayload) => string;
+  onOpenPublish: (payload: {
+    draftId?: string;
+    title: string;
+    caption: string;
+    hint: string;
+    engineId: EngineId;
+    posterVariant: string;
+    coverImage?: string;
+    category: GameItem['category'];
+    config: GameConfig;
+    isRemix?: boolean;
+  }) => void;
   onToast: (message: string) => void;
 }
 
-type EditorTab = 'prompt' | 'tweaks' | 'cover';
-
-function formatCleanRemixTitle(rawTitle: string, isRemix: boolean): string {
-  const base = rawTitle.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
-  const safe = base || 'بازی جدید';
-  return isRemix ? `${safe} (ریمیکس)` : safe;
-}
-
+/**
+ * Full-Screen Agentic Chat Game Editor (V4.4)
+ * - ZERO static sliders/settings tab
+ * - ZERO cramped top preview box
+ * - ZERO duplicate send buttons or permanent header fix button
+ * - Bilingual intent detection (casual chat vs build/bugfix)
+ * - 50+ dynamic agent thinking steps, modified files list, attached Preview File Card
+ * - Bottom-to-top GPU-only live Preview Sheet with Publish & Cover actions
+ */
 export const GameEditorView = memo(function GameEditorView({
   open,
   target,
   springEnabled,
   userHandle,
   onClose,
-  onQueueBuild,
+  onAutoSaveDraft,
+  onOpenPublish,
   onToast,
 }: GameEditorViewProps) {
-  const [tab, setTab] = useState<EditorTab>('prompt');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [isThinking, setIsThinking] = useState(false);
+  const [draftId, setDraftId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [config, setConfig] = useState<GameConfig | null>(null);
-  const [previewConfig, setPreviewConfig] = useState<GameConfig | null>(null);
   const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
-  const [prompt, setPrompt] = useState('');
-  const [pendingPromptText, setPendingPromptText] = useState('');
-  const [firstPromptAsked, setFirstPromptAsked] = useState(false);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [previewDirty, setPreviewDirty] = useState(false);
-  const [previewActive, setPreviewActive] = useState(false);
-  const [previewSeed, setPreviewSeed] = useState(0);
-  const [runtimeError, setRuntimeError] = useState<string | null>(null);
-  const [preparedChanges, setPreparedChanges] = useState<string[]>([]);
-  const [isBusyPrompt, setIsBusyPrompt] = useState(false);
-  const [isUploadingCover, setIsUploadingCover] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [firstBuildAsked, setFirstBuildAsked] = useState(false);
 
-  // 2-step bilingual Pre-Build Q&A state (only fires on the FIRST prompt)
+  // Bottom-to-top live Preview Sheet state
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewSeed, setPreviewSeed] = useState(0);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  // 2-step bilingual Pre-Build Q&A (triggers ONLY for new game build on first prompt)
   const [qaOpen, setQaOpen] = useState(false);
   const [qaLang, setQaLang] = useState<PromptLanguage>('fa');
   const [qaQuestions, setQaQuestions] = useState<[PreBuildQuestion, PreBuildQuestion] | null>(null);
-  const [qaBaseConfig, setQaBaseConfig] = useState<GameConfig | null>(null);
+  const [pendingBuildResponse, setPendingBuildResponse] = useState<AgentChatResponse | null>(null);
+  const [pendingPromptText, setPendingPromptText] = useState('');
 
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TweakableMiniGameEngine | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const timersRef = useRef<number[]>([]);
+  const keyboardInset = useVisualViewportInset(open);
 
   const gameHandleTag = useMemo(
     () => (target ? formatGameHandleTag(target.title) : '@بازی'),
     [target]
   );
 
-  const quickPrompts = useMemo(
-    () => (target ? getQuickPromptsForGame(target.engineId) : []),
-    [target]
-  );
+  const clearTimers = () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  };
 
-  const diagnosis = useMemo(
-    () => (target && config ? validateAndDiagnoseGame(config, target.engineId) : { hasIssues: false, issues: [], severity: 'ok' as const }),
-    [target, config]
-  );
+  useEffect(() => () => clearTimers(), []);
 
-  // Hydrate editor state whenever a new target opens
+  // Auto-scroll chat to latest message softly
   useEffect(() => {
-    if (open && target) {
-      const cloned: GameConfig = { ...target.config, palette: { ...target.config.palette } };
-      setTab(target.source === 'template' ? 'tweaks' : 'prompt');
-      setTitle(formatCleanRemixTitle(target.title, target.source === 'remix'));
-      setConfig(cloned);
-      setPreviewConfig({ ...cloned, palette: { ...cloned.palette } });
-      setCoverImage(target.coverImage);
-      setPrompt('');
-      setPendingPromptText('');
-      setFirstPromptAsked(Boolean(target.firstPromptAsked));
-      setHasUnsavedChanges(false);
-      setPreviewDirty(false);
-      setPreviewActive(false);
-      setPreviewSeed((s) => s + 1);
-      setRuntimeError(null);
-      setPreparedChanges([]);
-      setCopiedLink(false);
-      setQaOpen(false);
-      setQaQuestions(null);
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: springEnabled ? 'smooth' : 'auto' });
+  }, [messages, isThinking, springEnabled]);
+
+  const appendBugMessage = useCallback((errMsg: string) => {
+    setPreviewError(errMsg);
+    setMessages((prev) => {
+      if (prev.some((m) => m.role === 'bug' && !m.fixed && m.bugError === errMsg)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          id: `bug-${Date.now()}`,
+          role: 'bug',
+          text: 'بازی یه باگی داره، می‌خوای رفعش کنم؟',
+          bugError: errMsg,
+          fixed: false,
+        },
+      ];
+    });
+  }, []);
+
+  const commitDraftAutoSave = useCallback(
+    (nextConfig: GameConfig, nextTitle: string, nextCover: string | undefined, asked: boolean, promptUsed?: string) => {
+      if (!target) return undefined;
+      const savedId = onAutoSaveDraft({
+        existingDraftId: draftId,
+        sourceGameId: target.sourceGameId ?? (target.source === 'remix' ? target.id : undefined),
+        isRemix: target.source === 'remix',
+        title: nextTitle,
+        caption: target.caption || `ساخته‌شده توسط @${userHandle}`,
+        hint: target.hint,
+        engineId: target.engineId,
+        posterVariant: target.posterVariant,
+        coverImage: nextCover,
+        category: target.category,
+        config: nextConfig,
+        buildPrompt: promptUsed,
+        firstPromptAsked: asked,
+      });
+      setDraftId(savedId);
+      return savedId;
+    },
+    [target, draftId, onAutoSaveDraft, userHandle]
+  );
+
+  // Run animated thinking progression inside chat then append final agent message
+  const streamAgentResponse = useCallback(
+    (res: AgentChatResponse, rawPrompt: string, baseTitle: string, baseCover?: string) => {
+      if (!target) return;
+      const steps = res.thinkingSteps;
+
+      if (steps.length === 0) {
+        // Immediate natural conversation reply (no thinking spinner / no build card!)
+        setIsThinking(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `agent-${Date.now()}`,
+            role: 'agent',
+            text: res.reply,
+          },
+        ]);
+        soundService.playTick();
+        return;
+      }
+
+      const thinkId = `think-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: thinkId,
+          role: 'thinking',
+          text: steps[0],
+          thinkingSteps: steps,
+          activeStepIndex: 0,
+        },
+      ]);
+
+      const stepMs = 460;
+      steps.forEach((_, idx) => {
+        if (idx === 0) return;
+        const tid = window.setTimeout(() => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === thinkId ? { ...m, activeStepIndex: idx, text: steps[idx] } : m
+            )
+          );
+        }, idx * stepMs);
+        timersRef.current.push(tid);
+      });
+
+      const doneId = window.setTimeout(() => {
+        const finalConfig = res.nextConfig ?? config ?? target.config;
+        const finalTitle = normalizeRemixTitle(baseTitle || target.title, target.source === 'remix');
+        const finalCover =
+          baseCover ||
+          generateAutoCover(finalTitle, target.category, finalConfig, target.engineId);
+
+        setConfig(finalConfig);
+        setTitle(finalTitle);
+        setCoverImage(finalCover);
+        commitDraftAutoSave(finalConfig, finalTitle, finalCover, true, rawPrompt);
+
+        setMessages((prev) => [
+          ...prev.filter((m) => m.id !== thinkId),
+          {
+            id: `agent-${Date.now()}`,
+            role: 'agent',
+            text: res.reply,
+            modifiedFiles: res.modifiedFiles,
+            previewCard: res.attachPreviewCard
+              ? {
+                  title: finalTitle,
+                  coverImage: finalCover,
+                  posterVariant: target.posterVariant,
+                  config: finalConfig,
+                }
+              : undefined,
+          },
+        ]);
+        setIsThinking(false);
+        soundService.playBonus();
+      }, steps.length * stepMs + 160);
+      timersRef.current.push(doneId);
+    },
+    [target, config, commitDraftAutoSave]
+  );
+
+  const sendMessage = useCallback(
+    async (rawText: string, forceBugFix = false) => {
+      if (!target || !config || isThinking) return;
+      const text = rawText.trim();
+      if (!text && !forceBugFix) return;
+
+      const userText = text || 'رفع خطا و اصلاح بازی';
+      setInput('');
+      setIsThinking(true);
+      soundService.playTick();
+
+      setMessages((prev) => [
+        ...prev,
+        { id: `user-${Date.now()}`, role: 'user', text: userText },
+      ]);
+
+      const response = await agentChatService.respond({
+        gameId: target.id,
+        gameTitle: title || target.title,
+        engineId: target.engineId,
+        currentConfig: config,
+        messageText: userText,
+        isFirstMessage: !firstBuildAsked,
+        isNewGameSource: target.source !== 'remix' && target.source !== 'draft',
+        forceBugFix,
+      });
+
+      if (response.shouldAskPreBuildQuestions && !forceBugFix) {
+        const qa = await preBuildQuestionService.generateQuestions({
+          promptText: userText,
+          source: target.source === 'remix' ? 'remix' : 'studio',
+          engineId: target.engineId,
+          gameTitle: title || target.title,
+        });
+        setQaLang(qa.language);
+        setQaQuestions(qa.questions);
+        setPendingBuildResponse(response);
+        setPendingPromptText(userText);
+        setQaOpen(true);
+        setIsThinking(false);
+        return;
+      }
+
+      if (response.intent === 'build' || response.intent === 'bugfix') {
+        setFirstBuildAsked(true);
+      }
+
+      streamAgentResponse(response, userText, title || target.title, coverImage);
+    },
+    [target, config, isThinking, title, firstBuildAsked, coverImage, streamAgentResponse]
+  );
+
+  // Hydrate chat whenever a new target opens
+  useEffect(() => {
+    if (!open || !target) return;
+    clearTimers();
+    const clonedConfig: GameConfig = {
+      ...target.config,
+      palette: { ...target.config.palette },
+    };
+    const cleanTitle = normalizeRemixTitle(target.title, target.source === 'remix');
+    setTitle(cleanTitle);
+    setConfig(clonedConfig);
+    setCoverImage(target.coverImage);
+    setDraftId(target.source === 'draft' ? target.id : undefined);
+    setFirstBuildAsked(Boolean(target.firstPromptAsked));
+    setInput('');
+    setIsThinking(false);
+    setPreviewOpen(false);
+    setPreviewError(null);
+    setQaOpen(false);
+    setPendingBuildResponse(null);
+
+    const tag = formatGameHandleTag(cleanTitle);
+    const introMsg: ChatMessage = {
+      id: `intro-${target.id}`,
+      role: 'agent',
+      text:
+        target.source === 'remix'
+          ? `روی ${tag} آماده‌ام! هر تغییری توی سرعت، فیزیک، پالت رنگی، صدا یا قوانین می‌خوای بهم بگو تا بسازمش.`
+          : target.source === 'draft'
+            ? `پیش‌نویس ${tag} باز شد. می‌تونی تغییرات جدید بدی یا مستقیم کارت پیش‌نمایش پایین رو باز کنی.`
+            : `تمپلیت ${tag} آماده‌ست. برام بنویس دوست داری چطوری تغییرش بدم تا واست بسازم.`,
+      previewCard:
+        target.source === 'draft' || target.source === 'template'
+          ? {
+              title: cleanTitle,
+              coverImage: target.coverImage,
+              posterVariant: target.posterVariant,
+              config: clonedConfig,
+            }
+          : undefined,
+    };
+    setMessages([introMsg]);
+
+    // Check automatically for any invalid baseline config bug and offer 1-tap chat fix
+    const diag = validateAndDiagnoseGame(clonedConfig, target.engineId);
+    if (diag.severity === 'error') {
+      appendBugMessage(diag.issues[0] ?? 'تنظیمات بازی نامعتبر است');
+    }
+
+    // If launched directly from Studio prompt tab with an initial prompt, trigger it automatically
+    if (target.initialPrompt && target.initialPrompt.trim()) {
+      const initText = target.initialPrompt.trim();
+      const tid = window.setTimeout(() => {
+        void sendMessage(initText);
+      }, 220);
+      timersRef.current.push(tid);
     }
   }, [open, target?.id, target?.source]);
 
-  // Sandboxed preview engine (starts ONLY when explicitly toggled on, never mutates Feed!)
+  // Mount live game inside bottom-to-top Preview Sheet ONLY when previewOpen is true
   useEffect(() => {
-    if (!open || !target || !previewConfig || !previewActive || target.engineId === 'custom-html') {
-      return;
-    }
+    if (!previewOpen || !target || !config || target.engineId === 'custom-html') return;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!canvas || !stage) return;
@@ -174,16 +419,16 @@ export const GameEditorView = memo(function GameEditorView({
       const engine = createMiniGameEngine(
         target.engineId,
         canvas,
-        previewConfig,
+        config,
         0,
         () => {},
-        `editor-preview-${target.id}`
+        `chat-preview-${target.id}`
       );
       engineRef.current = engine;
       const rect = stage.getBoundingClientRect();
-      engine.resize(rect.width || 360, rect.height || 220);
+      engine.resize(rect.width || 360, rect.height || 460);
       engine.start();
-      setRuntimeError(null);
+      setPreviewError(null);
 
       ro = new ResizeObserver((entries) => {
         try {
@@ -193,13 +438,12 @@ export const GameEditorView = memo(function GameEditorView({
             }
           }
         } catch (err) {
-          setRuntimeError(err instanceof Error ? err.message : 'خطا در تغییر اندازه پیش‌نمایش');
+          appendBugMessage(err instanceof Error ? err.message : 'خطای تغییر اندازه پیش‌نمایش');
         }
       });
       ro.observe(stage);
     } catch (err) {
-      setRuntimeError(err instanceof Error ? err.message : 'خطا در راه‌اندازی پیش‌نمایش بازی');
-      setPreviewActive(false);
+      appendBugMessage(err instanceof Error ? err.message : 'خطا در راه‌اندازی پیش‌نمایش');
     }
 
     return () => {
@@ -207,753 +451,411 @@ export const GameEditorView = memo(function GameEditorView({
       try {
         engineRef.current?.destroy();
       } catch {
-        // ignore cleanup errors
+        // ignore cleanup error
       }
       engineRef.current = null;
     };
-  }, [open, target?.id, target?.engineId, previewActive, previewSeed]);
-
-  // Clean up preview when Editor closes
-  useEffect(() => {
-    if (!open) {
-      setPreviewActive(false);
-      setQaOpen(false);
-    }
-  }, [open]);
-
-  const patchLocalConfig = useCallback((patch: Partial<GameConfig>) => {
-    setConfig((prev) => {
-      if (!prev) return prev;
-      const next = {
-        ...prev,
-        ...patch,
-        palette: patch.palette ? { ...patch.palette } : prev.palette,
-      };
-      return next;
-    });
-    setHasUnsavedChanges(true);
-    setPreviewDirty(true);
-  }, []);
-
-  const handleRefreshPreview = () => {
-    if (!config) return;
-    soundService.playTick();
-    setRuntimeError(null);
-    setPreviewConfig({ ...config, palette: { ...config.palette } });
-    setPreviewDirty(false);
-    setPreviewActive(true);
-    setPreviewSeed((s) => s + 1);
-  };
-
-  const handleAutoFix = useCallback(() => {
-    if (!target) return;
-    const repaired = sanitizeAndFixConfig(config, target.engineId);
-    setConfig(repaired.config);
-    setPreviewConfig({ ...repaired.config, palette: { ...repaired.config.palette } });
-    setRuntimeError(null);
-    setPreviewDirty(false);
-    setPreviewSeed((s) => s + 1);
-    setPreparedChanges(repaired.fixes);
-    setHasUnsavedChanges(true);
-    soundService.playToggle(true);
-    onToast('عیب‌یابی و رفع خطا انجام شد');
-  }, [target, config, onToast]);
-
-  const handleSubmitPrompt = async (rawText?: string) => {
-    if (!target || !config || isBusyPrompt) return;
-    const text = (rawText ?? prompt).trim();
-    if (!text) {
-      onToast(`یه دستور برای ${gameHandleTag} بنویس`);
-      return;
-    }
-
-    setIsBusyPrompt(true);
-    try {
-      const result = await remixPromptAdapter.execute({
-        gameId: target.id,
-        gameTitle: target.title,
-        engineId: target.engineId,
-        currentConfig: config,
-        promptText: text,
-      });
-
-      const stagedConfig = result.nextConfig;
-      setConfig(stagedConfig);
-      setPreparedChanges(result.changes);
-      setHasUnsavedChanges(true);
-      setPreviewDirty(true);
-      setPendingPromptText(text);
-
-      // Only trigger 2-step bilingual Q&A on the VERY FIRST prompt
-      if (!firstPromptAsked) {
-        const qa = await preBuildQuestionService.generateQuestions({
-          promptText: text,
-          source: target.source === 'remix' ? 'remix' : 'studio',
-          engineId: target.engineId,
-          gameTitle: target.title,
-        });
-        setQaLang(qa.language);
-        setQaQuestions(qa.questions);
-        setQaBaseConfig(stagedConfig);
-        setQaOpen(true);
-        soundService.playTick();
-      } else {
-        soundService.playCopy();
-        onToast('تغییرات آماده ورود به صف ساخت شد');
-      }
-    } finally {
-      setIsBusyPrompt(false);
-    }
-  };
+  }, [previewOpen, previewSeed, target?.id, target?.engineId]);
 
   const handleCompleteQa = (answers: [PreBuildOption | null, PreBuildOption | null]) => {
-    if (!target) return;
-    const base = qaBaseConfig ?? config ?? target.config;
+    if (!target || !config || !pendingBuildResponse) return;
+    const base = pendingBuildResponse.nextConfig ?? config;
     const merged = applyPreBuildAnswers(base, answers);
     setQaOpen(false);
-    setFirstPromptAsked(true);
+    setFirstBuildAsked(true);
+    setIsThinking(true);
 
-    const finalTitle = formatCleanRemixTitle(title || target.title, target.source === 'remix');
-    const finalCover =
-      coverImage || generateAutoCover(finalTitle, target.category, merged.config, target.engineId);
-
-    onQueueBuild({
-      existingDraftId: target.source === 'draft' ? target.id : undefined,
-      sourceGameId: target.sourceGameId ?? (target.source === 'remix' ? target.id : undefined),
-      isRemix: target.source === 'remix',
-      title: finalTitle,
-      caption: merged.summaries.length > 0
-        ? merged.summaries.join(' · ')
-        : target.caption || `ساخته‌شده توسط @${userHandle}`,
-      hint: target.hint,
-      engineId: target.engineId,
-      posterVariant: target.posterVariant,
-      coverImage: finalCover,
-      category: target.category,
-      config: merged.config,
-      buildPrompt: pendingPromptText || prompt.trim() || undefined,
-      firstPromptAsked: true,
-    });
+    const enriched: AgentChatResponse = {
+      ...pendingBuildResponse,
+      nextConfig: merged.config,
+      changesSummary: [...pendingBuildResponse.changesSummary, ...merged.summaries],
+      attachPreviewCard: true,
+      shouldAskPreBuildQuestions: false,
+      reply:
+        pendingBuildResponse.language === 'fa'
+          ? `بر اساس انتخاب‌های تو نسخه جدید آماده شد و در پیش‌نویس ذخیره گردید. کارت پیش‌نمایش پایین رو باز کن!`
+          : `Your custom build is ready and saved to your draft. Tap the preview card below to try it!`,
+    };
+    setPendingBuildResponse(null);
+    streamAgentResponse(enriched, pendingPromptText, title || target.title, coverImage);
   };
 
-  const handleConfirmQueueBuild = () => {
-    if (!target || !config) return;
-    const finalTitle = formatCleanRemixTitle(title || target.title, target.source === 'remix');
-    const finalCover =
-      coverImage || generateAutoCover(finalTitle, target.category, config, target.engineId);
+  const handleTriggerBugFix = (bugMsgId: string) => {
+    setPreviewOpen(false);
+    setMessages((prev) => prev.map((m) => (m.id === bugMsgId ? { ...m, fixed: true } : m)));
+    void sendMessage('رفع خطای شناسایی‌شده و بازیابی ثبات بازی', true);
+  };
 
-    soundService.playBonus();
-    onQueueBuild({
-      existingDraftId: target.source === 'draft' ? target.id : undefined,
-      sourceGameId: target.sourceGameId ?? (target.source === 'remix' ? target.id : undefined),
-      isRemix: target.source === 'remix',
-      title: finalTitle,
-      caption:
-        preparedChanges.length > 0
-          ? preparedChanges.slice(0, 2).join(' · ')
-          : target.caption || `ساخته‌شده توسط @${userHandle}`,
+  const handleOpenPublishFlow = () => {
+    if (!target || !config) return;
+    const savedId = commitDraftAutoSave(config, title || target.title, coverImage, firstBuildAsked);
+    setPreviewOpen(false);
+    soundService.playTick();
+    onOpenPublish({
+      draftId: savedId ?? draftId,
+      title: normalizeRemixTitle(title || target.title, target.source === 'remix'),
+      caption: target.caption || `ساخته‌شده توسط @${userHandle}`,
       hint: target.hint,
       engineId: target.engineId,
       posterVariant: target.posterVariant,
-      coverImage: finalCover,
+      coverImage,
       category: target.category,
       config,
-      buildPrompt: prompt.trim() || undefined,
-      firstPromptAsked,
+      isRemix: target.source === 'remix',
     });
   };
 
-  const handlePickCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setIsUploadingCover(true);
-    try {
-      const compressed = await compressCoverFile(file);
-      setCoverImage(compressed);
-      setHasUnsavedChanges(true);
-      soundService.playCopy();
-      onToast('کاور دلخواه با موفقیت فشرده و تنظیم شد');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'خطا در بارگذاری کاور');
-    } finally {
-      setIsUploadingCover(false);
-    }
-  };
-
-  const handleGenerateAutoCover = () => {
-    if (!target || !config) return;
-    const generated = generateAutoCover(title || target.title, target.category, config, target.engineId);
-    if (!generated) {
-      onToast('امکان تولید کاور نبود');
-      return;
-    }
-    setCoverImage(generated);
-    setHasUnsavedChanges(true);
-    soundService.playBonus();
-    onToast('کاور خودکار متناسب با تم بازی ساخته شد');
-  };
-
-  const handleCopyShareLink = async () => {
-    if (!target || !config) return;
-    const safeTitle = formatCleanRemixTitle(title || target.title, target.source === 'remix');
-    const url = encodeRemixShareUrl(target.sourceGameId ?? target.id, safeTitle, config);
-    await copyTextSafe(url);
-    setCopiedLink(true);
-    soundService.playCopy();
-    onToast('لینک ریمیکس کپی شد');
-    window.setTimeout(() => setCopiedLink(false), 1800);
-  };
-
-  const hasAnyError = Boolean(runtimeError) || diagnosis.hasIssues;
-  const palettes = target ? PALETTES_BY_ENGINE[target.engineId] : [];
   const transitionClass = springEnabled ? '' : 'sheet-instant';
 
   return (
     <div
       role="dialog"
-      aria-label="ادیتور اختصاصی بازی"
+      aria-label="چت ادیتور ایجنتی"
       aria-hidden={!open}
-      data-editor-open={open && target && config ? 'true' : 'false'}
-      className={`editor-panel ${transitionClass} flex h-full flex-col`}
+      data-editor-open={open && Boolean(target) && Boolean(config) ? 'true' : 'false'}
+      className={`editor-panel ${transitionClass} flex h-full flex-col bg-[#07070A]`}
     >
       {open && target && config && (
         <>
-          {/* Editor Top Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0c0c10] px-3.5 pb-2.5 pt-3">
+          {/* Minimal Clean Header (NO permanent Fix button) */}
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0B10] px-3.5 pb-2.5 pt-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
-                aria-label="بستن ادیتور"
+                onClick={() => {
+                  setPreviewOpen(false);
+                  onClose();
+                }}
+                aria-label="بستن چت"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white cursor-pointer active:scale-90 transition-transform will-change-transform"
               >
                 <CloseIcon size={17} />
               </button>
+              <div className="h-9 w-7 shrink-0 overflow-hidden rounded-lg border border-white/12">
+                <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
+              </div>
               <div className="min-w-0">
-                <div className="truncate text-[14.5px] font-extrabold text-white">
-                  {target.source === 'remix'
-                    ? 'ادیتور ریمیکس'
-                    : target.source === 'template'
-                      ? 'ادیتور تمپلیت'
-                      : 'ادیتور پیش‌نویس'}
+                <div className="truncate text-[14px] font-extrabold text-white">
+                  {normalizeRemixTitle(title || target.title, target.source === 'remix')}
                 </div>
-                <div className="flex items-center gap-1.5 text-[10.5px] text-white/50">
-                  <span dir="ltr" className="font-semibold text-white/70">@{userHandle}</span>
-                  <span>·</span>
-                  <span>{hasUnsavedChanges ? 'آماده افزودن به صف ساخت' : 'بدون تغییر آنی'}</span>
+                <div dir="ltr" className="truncate text-[10.5px] font-semibold text-white/45">
+                  @{userHandle}
                 </div>
               </div>
             </div>
 
             <button
               type="button"
-              onClick={handleAutoFix}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold cursor-pointer active:scale-95 transition-transform will-change-transform ${
-                hasAnyError
-                  ? 'bg-[#FF375F] text-white'
-                  : 'border border-white/14 bg-white/[0.07] text-white/90'
-              }`}
+              onClick={handleOpenPublishFlow}
+              className="liquid-glass-bright shrink-0 rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
             >
-              رفع خطا
+              انتشار در فید
             </button>
-          </div>
+          </header>
 
-          {/* Scrollable Loopit-Style Editor Body */}
-          <div className="no-scrollbar flex-1 overflow-y-auto px-3.5 pb-36 pt-3">
-            {/* Compact Sandboxed Preview Stage */}
-            <div
-              ref={stageRef}
-              className="relative mb-3 h-[196px] overflow-hidden rounded-[22px] border border-white/12 bg-[#121216]"
-            >
-              {previewActive && target.engineId !== 'custom-html' ? (
-                <ErrorBoundary
-                  fallbackTitle="خطا در پیش‌نمایش ادیتور"
-                  actionLabel="رفع خطا"
-                  onErrorDetected={(msg) => setRuntimeError(msg)}
-                  onRetry={handleAutoFix}
-                >
-                  <canvas
-                    ref={canvasRef}
-                    onPointerDown={(e) => {
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        const r = e.currentTarget.getBoundingClientRect();
-                        engineRef.current?.triggerPrimaryDown(e.clientX - r.left, e.clientY - r.top);
-                      } catch (err) {
-                        setRuntimeError(err instanceof Error ? err.message : 'خطای لمس در پیش‌نمایش');
-                      }
-                    }}
-                    onPointerMove={(e) => {
-                      try {
-                        if (!engineRef.current?.triggerPrimaryMove) return;
-                        const r = e.currentTarget.getBoundingClientRect();
-                        engineRef.current.triggerPrimaryMove(e.clientX - r.left, e.clientY - r.top);
-                      } catch {
-                        // ignore transient pointer move errors
-                      }
-                    }}
-                    onPointerUp={() => engineRef.current?.triggerPrimaryUp()}
-                    onPointerCancel={() => engineRef.current?.triggerPrimaryUp()}
-                    className="block h-full w-full touch-none cursor-pointer"
-                  />
-                </ErrorBoundary>
-              ) : (
-                <div className="relative h-full w-full">
-                  <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/48 p-4 text-center">
-                    <button
-                      type="button"
-                      onClick={handleRefreshPreview}
-                      className="flex h-11 items-center gap-2 rounded-full bg-white px-5 text-[12.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
-                    >
-                      <PlayIcon size={14} />
-                      <span>اجرای پیش‌نمایش</span>
-                    </button>
-                    <span className="mt-2 text-[10.5px] font-medium text-white/75">
-                      تغییرات فقط بعد از تایید وارد صف ساخت پیش‌نویس می‌شوند
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Preview Top Actions */}
-              {previewActive && (
-                <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-2">
-                  <span className="hud-crystal rounded-full px-2.5 py-1 text-[10.5px] font-bold text-white">
-                    {previewDirty ? 'تغییر جدید در انتظار بازسازی' : 'پیش‌نمایش ایزوله'}
-                  </span>
-                  <div className="pointer-events-auto flex items-center gap-1.5">
-                    {previewDirty && (
-                      <button
-                        type="button"
-                        onClick={handleRefreshPreview}
-                        className="rounded-full bg-white px-2.5 py-1 text-[10.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+          {/* Agentic Chat Message Stream */}
+          <div
+            ref={chatScrollRef}
+            className="no-scrollbar flex-1 overflow-y-auto px-3.5 pb-32 pt-3.5"
+          >
+            <div className="flex flex-col gap-3">
+              {messages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="micro-pop flex justify-start">
+                      <div
+                        dir="auto"
+                        className="max-w-[84%] rounded-[20px] rounded-tr-[6px] bg-white px-3.5 py-2.5 text-[13px] font-semibold leading-relaxed text-[#09090B]"
                       >
-                        بازسازی
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleRefreshPreview}
-                      aria-label="شروع دوباره پیش‌نمایش"
-                      className="hud-crystal flex h-7 w-7 items-center justify-center rounded-full text-white cursor-pointer active:scale-90 transition-transform"
-                    >
-                      <RestartIcon size={14} />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+                        {msg.text}
+                      </div>
+                    </div>
+                  );
+                }
 
-            {/* Auto-Detected Error / Warning Banner with 1-Tap Fix */}
-            {hasAnyError && (
-              <div className="micro-pop mb-3 flex items-center justify-between gap-3 rounded-[18px] border border-[#FF375F]/35 bg-[#FF375F]/12 px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[11.5px] font-extrabold text-[#FF6985]">
-                    {runtimeError ? 'خطای اجرای بازی شناسایی شد' : 'نکته بالانس شناسایی شد'}
-                  </div>
-                  <div className="mt-0.5 truncate text-[10.5px] text-white/80">
-                    {runtimeError || diagnosis.issues[0]}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAutoFix}
-                  className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
-                >
-                  رفع خطا
-                </button>
-              </div>
-            )}
+                if (msg.role === 'thinking') {
+                  return (
+                    <div key={msg.id} className="micro-pop flex justify-end">
+                      <div className="build-card-shell max-w-[88%]">
+                        <div className="build-card-spinner" aria-hidden="true" />
+                        <div className="build-card-inner px-3.5 py-2.5">
+                          <div className="flex items-center gap-2 text-[12px] font-bold text-[#93C5FD]">
+                            <span className="h-2 w-2 rounded-full bg-[#4285F4] animate-pulse" />
+                            <span>{msg.text}</span>
+                          </div>
+                          {msg.thinkingSteps && msg.thinkingSteps.length > 1 && (
+                            <div className="mt-2 flex gap-1" aria-hidden="true">
+                              {msg.thinkingSteps.map((_, idx) => (
+                                <span
+                                  key={idx}
+                                  className="h-1 flex-1 rounded-full"
+                                  style={{
+                                    backgroundColor:
+                                      idx <= (msg.activeStepIndex ?? 0)
+                                        ? '#60A5FA'
+                                        : 'rgba(255,255,255,0.14)',
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
 
-            {/* 3-Tab Dedicated Editor Switcher */}
-            <div className="mb-3 flex gap-1 rounded-full bg-white/[0.06] p-1">
-              {(
-                [
-                  { id: 'prompt', label: 'پرامپت' },
-                  { id: 'tweaks', label: 'تنظیمات' },
-                  { id: 'cover', label: 'کاور بازی' },
-                ] as const
-              ).map((item) => {
-                const active = tab === item.id;
+                if (msg.role === 'bug') {
+                  return (
+                    <div key={msg.id} className="micro-pop flex justify-end">
+                      <div className="w-full max-w-[90%] rounded-[20px] border border-[#FF375F]/35 bg-[#1B0D12] p-3.5">
+                        <div className="text-[13px] font-extrabold text-[#FF859D]">
+                          {msg.text}
+                        </div>
+                        {msg.bugError && (
+                          <div className="mt-1 text-[11px] text-white/65">{msg.bugError}</div>
+                        )}
+                        {!msg.fixed ? (
+                          <button
+                            type="button"
+                            onClick={() => handleTriggerBugFix(msg.id)}
+                            className="mt-3 h-9 rounded-full bg-white px-4 text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
+                          >
+                            رفع خطا
+                          </button>
+                        ) : (
+                          <div className="mt-2.5 text-[11px] font-bold text-[#30D158]">
+                            برای بررسی و رفع ارسال شد
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Normal / Build Agent Message
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      soundService.playTick();
-                      setTab(item.id);
-                    }}
-                    className={`h-8 flex-1 rounded-full text-[12px] font-bold transition-transform duration-150 active:scale-95 cursor-pointer will-change-transform ${
-                      active ? 'bg-white text-[#09090B]' : 'text-white/65'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {tab === 'prompt' && (
-              <div className="flex flex-col gap-3">
-                {/* Unified Borderless Prompt Card (zero blue ring, zero nested rectangle) */}
-                <div className="glass-static rounded-[22px] p-3.5">
-                  <div className="mb-2 flex items-center justify-between gap-2 pb-1">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-white/[0.09] py-1 pl-2.5 pr-1 text-[11.5px] font-bold text-white">
-                      <span className="h-5 w-5 shrink-0 overflow-hidden rounded-full">
-                        <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
-                      </span>
-                      <span dir="rtl" className="truncate">
-                        {gameHandleTag}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-[10.5px] font-medium text-white/45">
-                      {firstPromptAsked ? 'ویرایش بعدی' : 'اولین پرامپت'}
-                    </span>
-                  </div>
-
-                  <textarea
-                    rows={3}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    placeholder={`دستور به ${gameHandleTag}... (فارسی یا انگلیسی)`}
-                    className="prompt-input-clean w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/38"
-                  />
-
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] text-white/45">
-                      {firstPromptAsked
-                        ? 'ذخیره در پیش‌نویس'
-                        : 'ابتدا ۲ سوال کوتاه دوزبانه می‌پرسد'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isBusyPrompt}
-                      onClick={() => void handleSubmitPrompt()}
-                      className="rounded-full bg-white px-4 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-60 will-change-transform"
-                    >
-                      {isBusyPrompt ? 'در حال بررسی...' : 'ارسال دستور'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Quick Prompt Chips (with generous bottom padding inside scroll container) */}
-                <div>
-                  <div className="mb-1.5 text-[11px] font-semibold text-white/50">
-                    پیشنهادهای سریع برای {gameHandleTag}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {quickPrompts.map((qp) => (
-                      <button
-                        key={qp}
-                        type="button"
-                        onClick={() => {
-                          soundService.playTick();
-                          setPrompt(qp);
-                        }}
-                        className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-white/82 cursor-pointer active:scale-95 transition-transform will-change-transform"
+                  <div key={msg.id} className="micro-pop flex justify-end">
+                    <div className="w-full max-w-[90%] flex flex-col gap-2">
+                      <div
+                        dir="auto"
+                        className="glass-static whitespace-pre-line rounded-[20px] rounded-tl-[6px] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/92"
                       >
-                        {qp}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {preparedChanges.length > 0 && (
-                  <div className="micro-pop glass-static rounded-[18px] p-3">
-                    <div className="mb-1.5 text-[10.5px] font-bold text-white/55">
-                      تغییرات آماده‌شده برای صف ساخت
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {preparedChanges.map((ch, i) => (
-                        <span
-                          key={i}
-                          className="rounded-full bg-[#30D158]/14 px-2.5 py-1 text-[10.5px] font-semibold text-[#30D158]"
-                        >
-                          {ch}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {tab === 'tweaks' && (
-              <div className="flex flex-col gap-3">
-                <div className="glass-static rounded-[18px] px-3.5 py-2.5">
-                  <label className="mb-1 block text-[10.5px] font-semibold text-white/50">
-                    نام پیش‌نویس / بازی
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => {
-                      setTitle(e.target.value);
-                      setHasUnsavedChanges(true);
-                    }}
-                    className="prompt-input-clean w-full bg-transparent text-[13.5px] font-extrabold text-white"
-                  />
-                </div>
-
-                <div className="glass-static rounded-[20px] p-3">
-                  <div className="mb-2 text-[11.5px] font-bold text-white/65">پالت رنگی</div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {palettes.map((pal) => {
-                      const selected = config.paletteId === pal.id;
-                      return (
-                        <button
-                          key={pal.id}
-                          type="button"
-                          onClick={() => {
-                            soundService.playTick();
-                            patchLocalConfig({ paletteId: pal.id, palette: pal });
-                          }}
-                          className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 cursor-pointer active:scale-95 transition-transform ${
-                            selected ? 'border-white bg-white/14' : 'border-white/10 bg-white/[0.03]'
-                          }`}
-                        >
-                          <span className="flex h-5 w-full overflow-hidden rounded-md">
-                            <span className="flex-1" style={{ backgroundColor: pal.bg }} />
-                            <span className="flex-1" style={{ backgroundColor: pal.primary }} />
-                            <span className="flex-1" style={{ backgroundColor: pal.surface }} />
-                          </span>
-                          <span className="max-w-full truncate text-[9.5px] font-semibold text-white/85">
-                            {pal.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="glass-static flex flex-col gap-3 rounded-[20px] p-3.5">
-                  <div>
-                    <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                      <span className="text-white/60">تغییر طیف رنگ</span>
-                      <span dir="ltr" className="text-white/85 tabular-nums">{config.hueShift}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-45}
-                      max={45}
-                      step={1}
-                      value={config.hueShift}
-                      onChange={(e) => patchLocalConfig({ hueShift: Number(e.target.value) })}
-                      className="ios-slider"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-white/60">سرعت</span>
-                        <span className="text-white/85 tabular-nums">{toPersianDigits(config.speed.toFixed(1))}x</span>
+                        {msg.text}
                       </div>
-                      <input
-                        type="range"
-                        min={0.6}
-                        max={1.6}
-                        step={0.05}
-                        value={config.speed}
-                        onChange={(e) => patchLocalConfig({ speed: Number(e.target.value) })}
-                        className="ios-slider"
-                      />
-                    </div>
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-white/60">سختی</span>
-                        <span className="text-white/85 tabular-nums">{toPersianDigits(config.difficulty.toFixed(1))}x</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.6}
-                        max={1.6}
-                        step={0.05}
-                        value={config.difficulty}
-                        onChange={(e) => patchLocalConfig({ difficulty: Number(e.target.value) })}
-                        className="ios-slider"
-                      />
-                    </div>
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-white/60">حساسیت</span>
-                        <span className="text-white/85 tabular-nums">{toPersianDigits(config.sensitivity.toFixed(1))}x</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.6}
-                        max={1.6}
-                        step={0.05}
-                        value={config.sensitivity}
-                        onChange={(e) => patchLocalConfig({ sensitivity: Number(e.target.value) })}
-                        className="ios-slider"
-                      />
-                    </div>
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-white/60">اندازه</span>
-                        <span className="text-white/85 tabular-nums">
-                          {toPersianDigits(Math.round((config.objectScale ?? 1) * 100))}٪
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.75}
-                        max={1.4}
-                        step={0.05}
-                        value={config.objectScale ?? 1}
-                        onChange={(e) => patchLocalConfig({ objectScale: Number(e.target.value) })}
-                        className="ios-slider"
-                      />
-                    </div>
-                  </div>
-                </div>
 
-                <div className="glass-static flex flex-col gap-3 rounded-[20px] p-3.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { key: 'lowGravity', label: 'جاذبه سبک' },
-                        { key: 'doublePoints', label: 'امتیاز ۲ برابر' },
-                        { key: 'fastCombo', label: 'کمبو سریع' },
-                        { key: 'extraGrace', label: 'فرصت بیشتر' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = Boolean(config[opt.key]);
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => {
-                            soundService.playToggle(!active);
-                            patchLocalConfig({ [opt.key]: !active });
-                          }}
-                          className={`rounded-xl border px-3 py-2 text-[11.5px] font-bold cursor-pointer active:scale-95 transition-transform ${
-                            active
-                              ? 'border-white/60 bg-white/14 text-white'
-                              : 'border-white/10 bg-white/[0.03] text-white/60'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                      {/* Modified Files List */}
+                      {msg.modifiedFiles && msg.modifiedFiles.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 px-0.5">
+                          {msg.modifiedFiles.map((file) => (
+                            <span
+                              key={file}
+                              dir="ltr"
+                              className="rounded-lg border border-white/10 bg-white/[0.05] px-2 py-1 font-mono text-[10px] text-[#93C5FD]"
+                            >
+                              {file}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
-                  <div className="flex gap-1.5">
-                    {(
-                      [
-                        { id: 'crisp', label: 'صدای شفاف' },
-                        { id: 'chill', label: 'آرام / ASMR' },
-                        { id: 'arcade', label: 'آرکید' },
-                      ] as Array<{ id: SoundMood; label: string }>
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          soundService.setMood(m.id);
-                          soundService.playTick();
-                          patchLocalConfig({ soundMood: m.id });
-                        }}
-                        className={`flex-1 rounded-full py-1.5 text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform ${
-                          (config.soundMood ?? 'crisp') === m.id
-                            ? 'bg-white text-[#09090B]'
-                            : 'bg-white/[0.07] text-white/65'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {tab === 'cover' && (
-              <div className="glass-static flex flex-col gap-4 rounded-[22px] p-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="h-[144px] w-[108px] shrink-0 overflow-hidden rounded-[16px] border border-white/14 bg-black">
-                    <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-extrabold text-white">کاور اختصاصی بازی</div>
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-white/55">
-                      تصویر دلخواهت را از گوشی آپلود کن (فشرده‌سازی خودکار) یا یک کاور گرافیکی هماهنگ با تم بازی بساز.
-                    </p>
-                    <div className="mt-3 flex flex-col gap-2">
-                      <button
-                        type="button"
-                        disabled={isUploadingCover}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="h-9 rounded-full bg-white text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-60 will-change-transform"
-                      >
-                        {isUploadingCover ? 'در حال فشرده‌سازی...' : 'آپلود کاور دلخواه'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleGenerateAutoCover}
-                        className="h-9 rounded-full border border-white/15 bg-white/[0.08] text-[12px] font-bold text-white cursor-pointer active:scale-95 transition-transform will-change-transform"
-                      >
-                        تولید خودکار کاور
-                      </button>
-                      {coverImage && (
+                      {/* Attached Interactive Preview File Card */}
+                      {msg.previewCard && (
                         <button
                           type="button"
                           onClick={() => {
                             soundService.playTick();
-                            setCoverImage(undefined);
-                            setHasUnsavedChanges(true);
+                            setPreviewSeed((s) => s + 1);
+                            setPreviewOpen(true);
                           }}
-                          className="h-8 rounded-full text-[11px] font-semibold text-white/55 cursor-pointer active:scale-95 transition-transform"
+                          className="glass-static flex items-center gap-3 rounded-[20px] border border-white/15 p-2.5 text-right cursor-pointer active:scale-[0.98] transition-transform will-change-transform"
                         >
-                          حذف کاور سفارشی
+                          <div className="h-[58px] w-[44px] shrink-0 overflow-hidden rounded-xl border border-white/10">
+                            <GamePosterArtwork
+                              variant={msg.previewCard.posterVariant}
+                              coverImage={msg.previewCard.coverImage}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-extrabold text-white">
+                              {msg.previewCard.title}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#30D158] font-semibold">
+                              فایل پیش‌نمایش آماده است
+                            </div>
+                          </div>
+                          <span className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-[11.5px] font-extrabold text-[#09090B]">
+                            <PlayIcon size={12} />
+                            <span>پیش‌نمایش</span>
+                          </span>
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => void handlePickCoverFile(e)}
-                  className="hidden"
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Single Clean Bottom Composer (ONE large Send button, zero duplicate inside box!) */}
+          <div
+            className="shrink-0 border-t border-white/[0.08] bg-[#0B0B10] px-3.5 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-2.5"
+            style={{
+              transform:
+                keyboardInset > 0
+                  ? `translate3d(0, -${keyboardInset}px, 0)`
+                  : 'translate3d(0, 0, 0)',
+              transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          >
+            <div className="flex items-end gap-2">
+              <div className="flex min-h-[48px] flex-1 items-center rounded-[24px] border border-white/12 bg-white/[0.05] px-4 py-2">
+                <textarea
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendMessage(input);
+                    }
+                  }}
+                  placeholder={`به ${gameHandleTag} چی اضافه کنم یا تغییر بدم؟`}
+                  className="prompt-input-clean max-h-24 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/40"
                 />
               </div>
+
+              <button
+                type="button"
+                disabled={isThinking || !input.trim()}
+                onClick={() => void sendMessage(input)}
+                aria-label="ارسال دستور"
+                className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-white text-[#09090B] cursor-pointer active:scale-90 transition-transform disabled:opacity-40 will-change-transform"
+              >
+                <ArrowUpIcon size={20} />
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom-to-Top GPU-Only Live Preview Sheet */}
+          <div
+            role="dialog"
+            aria-label="پیش‌نمایش زنده بازی"
+            aria-hidden={!previewOpen}
+            data-sheet-open={previewOpen ? 'true' : 'false'}
+            className={`sheet-panel ${transitionClass} inset-0 flex h-full flex-col bg-black`}
+            style={{ zIndex: 76 }}
+          >
+            {previewOpen && (
+              <>
+                <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0B0B10] px-3.5 py-3">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOpen(false)}
+                    aria-label="بستن پیش‌نمایش"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer active:scale-90 transition-transform"
+                  >
+                    <CloseIcon size={17} />
+                  </button>
+                  <div className="truncate px-2 text-[14px] font-extrabold text-white">
+                    {normalizeRemixTitle(title || target.title, target.source === 'remix')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewSeed((s) => s + 1)}
+                    aria-label="شروع مجدد"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer active:scale-90 transition-transform"
+                  >
+                    <RestartIcon size={16} />
+                  </button>
+                </div>
+
+                <div ref={stageRef} className="relative min-h-0 flex-1 overflow-hidden bg-[#121216]">
+                  <ErrorBoundary
+                    fallbackTitle="بازی یه باگی داره"
+                    actionLabel="رفع خطا در چت"
+                    onErrorDetected={(msg) => appendBugMessage(msg)}
+                    onRetry={() => {
+                      setPreviewOpen(false);
+                      void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', true);
+                    }}
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      onPointerDown={(e) => {
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          const r = e.currentTarget.getBoundingClientRect();
+                          engineRef.current?.triggerPrimaryDown(e.clientX - r.left, e.clientY - r.top);
+                        } catch (err) {
+                          appendBugMessage(err instanceof Error ? err.message : 'خطا در لمس بازی');
+                        }
+                      }}
+                      onPointerMove={(e) => {
+                        try {
+                          if (!engineRef.current?.triggerPrimaryMove) return;
+                          const r = e.currentTarget.getBoundingClientRect();
+                          engineRef.current.triggerPrimaryMove(e.clientX - r.left, e.clientY - r.top);
+                        } catch {
+                          // ignore transient move errors
+                        }
+                      }}
+                      onPointerUp={() => engineRef.current?.triggerPrimaryUp()}
+                      onPointerCancel={() => engineRef.current?.triggerPrimaryUp()}
+                      className="block h-full w-full touch-none cursor-pointer"
+                    />
+                  </ErrorBoundary>
+
+                  {previewError && (
+                    <div className="micro-pop absolute inset-x-3 bottom-4 z-20 flex items-center justify-between gap-2.5 rounded-[18px] border border-[#FF375F]/40 bg-[#1B0D12]/95 px-3.5 py-2.5">
+                      <span className="text-[11.5px] font-bold text-[#FF859D]">
+                        بازی یه باگی داره، می‌خوای رفعش کنم؟
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewOpen(false);
+                          void sendMessage('رفع خطای شناسایی‌شده و بازیابی بازی', true);
+                        }}
+                        className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                      >
+                        رفع خطا
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bottom Action Bar inside Preview */}
+                <div className="flex shrink-0 gap-2 border-t border-white/[0.08] bg-[#0B0B10] px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-3">
+                  <button
+                    type="button"
+                    onClick={handleOpenPublishFlow}
+                    className="h-[46px] flex-1 rounded-full bg-white/[0.09] text-[12.5px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
+                  >
+                    تنظیم کاور و نام
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenPublishFlow}
+                    className="liquid-glass-bright h-[46px] flex-[1.4] rounded-full text-[13px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                  >
+                    انتشار در فید
+                  </button>
+                </div>
+              </>
             )}
           </div>
 
-          {/* Sticky Bottom Actions: Copy Link + Queue Build into Studio Drafts */}
-          <div className="absolute inset-x-0 bottom-0 flex gap-2 border-t border-white/[0.08] bg-[#0a0a0e] px-4 pb-6 pt-3">
-            <button
-              type="button"
-              onClick={() => void handleCopyShareLink()}
-              aria-label="کپی لینک ریمیکس"
-              className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-[12px] font-bold cursor-pointer active:scale-95 transition-transform will-change-transform ${
-                copiedLink ? 'bg-[#30D158] text-[#051409]' : 'glass-static text-white'
-              }`}
-            >
-              {copiedLink ? <CheckIcon size={16} /> : <LinkIcon size={16} />}
-              <span>{copiedLink ? 'کپی شد' : 'لینک'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmQueueBuild}
-              className="liquid-glass-bright h-[46px] flex-1 rounded-full text-[13.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
-            >
-              تایید و ساخت در پیش‌نویس‌ها
-            </button>
-          </div>
-
-          {/* Bilingual 2-Step Pre-Build Question Flow (first prompt only) */}
+          {/* Bilingual 2-Step Pre-Build Question Flow (new game first build prompt ONLY) */}
           <PreBuildQuestionFlow
             open={qaOpen}
             language={qaLang}
             questions={qaQuestions}
-            onCancel={() => setQaOpen(false)}
+            onCancel={() => {
+              setQaOpen(false);
+              setPendingBuildResponse(null);
+              onToast('در صورت نیاز دوباره برام بنویس');
+            }}
             onComplete={handleCompleteQa}
           />
         </>

@@ -18,12 +18,11 @@ import {
 } from './Icons';
 import { hapticService } from '../services/hapticService';
 import { sanitizeAndFixConfig, validateAndDiagnoseGame } from '../services/errorDetector';
+import { normalizeRemixTitle } from '../services/titleUtils';
 import { AvatarArtwork } from './GamePosterArtwork';
 
 function normalizeDisplayTitle(title: string): string {
-  const cleaned = title.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
-  const hasRemix = /\(ریمیکس\)/.test(title);
-  return hasRemix ? `${cleaned} (ریمیکس)` : cleaned;
+  return normalizeRemixTitle(title);
 }
 
 interface FeedGameCardProps {
@@ -197,40 +196,37 @@ export const FeedGameCard = memo(function FeedGameCard({
       };
     }
 
-    const rect = stage.getBoundingClientRect();
-    try {
-      engine.resize(rect.width || 390, rect.height || 520);
-      // Render the first static frame immediately, then defer active rAF loop by 160ms
-      // so engine startup and slide compositing never collide on the same frame.
-      engine.start();
-      engine.pause();
-    } catch (err) {
-      setDetectedError(err instanceof Error ? err.message : 'خطا در شروع بازی');
-      return;
-    }
-
+    // Defer synchronous layout measurement + first Canvas draw until the 200ms slide settles
+    // so zero forced reflow or Canvas startup collides with GPU slide compositing.
     startDelayActiveRef.current = true;
+    let ro: ResizeObserver | null = null;
     const startTimer = window.setTimeout(() => {
       startDelayActiveRef.current = false;
-      if (!isPausedRef.current && statusRef.current === 'playing') {
-        engine.resume();
-      }
-    }, 160);
-
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cr = entry.contentRect;
-        if (cr.width > 40 && cr.height > 40) {
-          engine.resize(cr.width, cr.height);
+      try {
+        const rect = stage.getBoundingClientRect();
+        engine.resize(rect.width || 390, rect.height || 520);
+        engine.start();
+        if (isPausedRef.current || statusRef.current !== 'playing') {
+          engine.pause();
         }
+        ro = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const cr = entry.contentRect;
+            if (cr.width > 40 && cr.height > 40) {
+              engine.resize(cr.width, cr.height);
+            }
+          }
+        });
+        ro.observe(stage);
+      } catch (err) {
+        setDetectedError(err instanceof Error ? err.message : 'خطا در شروع بازی');
       }
-    });
-    ro.observe(stage);
+    }, 190);
 
     return () => {
       window.clearTimeout(startTimer);
       startDelayActiveRef.current = false;
-      ro.disconnect();
+      ro?.disconnect();
       engine.destroy();
       engineRef.current = null;
       if (engineControlRef) engineControlRef.current = null;
@@ -322,7 +318,8 @@ export const FeedGameCard = memo(function FeedGameCard({
       {/* Framed Instant-Play Stage */}
       <div
         ref={stageRef}
-        className="contain-card relative mx-[10px] min-h-0 flex-1 overflow-hidden rounded-[28px] border border-white/12 bg-[#161618] shadow-[0_18px_40px_rgba(0,0,0,0.5)]"
+        className="contain-card relative mx-[10px] min-h-0 flex-1 overflow-hidden rounded-[28px] border border-white/12 bg-[#161618]"
+        style={{ backgroundColor: game.config.palette?.bg || '#161618' }}
         data-testid="game-stage"
         data-game-id={game.id}
         data-game-status={status}
@@ -344,6 +341,22 @@ export const FeedGameCard = memo(function FeedGameCard({
             className="block h-full w-full touch-none select-none cursor-pointer"
             data-testid="game-canvas"
           />
+        )}
+
+        {game.isPublishing && (
+          <div className="micro-pop absolute inset-0 z-40 flex items-center justify-center bg-black/72 p-6">
+            <div className="build-card-shell w-full max-w-[260px]">
+              <div className="build-card-spinner" aria-hidden="true" />
+              <div className="build-card-ambient" aria-hidden="true" />
+              <div className="build-card-inner flex flex-col items-center p-5 text-center">
+                <div className="mb-2 h-8 w-8 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+                <div className="text-[14px] font-extrabold text-white">در حال منتشر شدن...</div>
+                <div className="mt-1 truncate max-w-full text-[11.5px] text-white/60">
+                  {normalizeDisplayTitle(game.title)}
+                </div>
+              </div>
+            </div>
+          </div>
         )}
 
         {detectedError && (

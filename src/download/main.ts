@@ -1,198 +1,178 @@
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
 declare global {
   interface Window {
-    __jaraqehInstallPrompt: BeforeInstallPromptEvent | null;
+    __jaraqehInstallPrompt?: BeforeInstallPromptEvent | null;
   }
 }
 
 const installBtn = document.getElementById('install-btn') as HTMLButtonElement | null;
-const installBtnLabel = document.getElementById('install-btn-label') as HTMLSpanElement | null;
+const installBtnLabel = document.getElementById('install-btn-label');
 const browserLink = document.getElementById('browser-link') as HTMLAnchorElement | null;
-const statusNote = document.getElementById('status-note') as HTMLParagraphElement | null;
-const guidePanel = document.getElementById('guide-panel') as HTMLDivElement | null;
-const guideTitle = document.getElementById('guide-title') as HTMLElement | null;
-const guideList = document.getElementById('guide-list') as HTMLOListElement | null;
-const guideClose = document.getElementById('guide-close') as HTMLButtonElement | null;
-const copyBtn = document.getElementById('copy-btn') as HTMLButtonElement | null;
-const copyBtnLabel = document.getElementById('copy-btn-label') as HTMLSpanElement | null;
+const statusLine = document.getElementById('install-status');
+const guideCard = document.getElementById('guide-card');
+const guideTitle = document.getElementById('guide-title');
+const guideSteps = document.getElementById('guide-steps');
+const guideClose = document.getElementById('guide-close');
+const copyBtn = document.getElementById('copy-link-btn');
+const copyLabel = document.getElementById('copy-link-label');
 
-const APP_HOME_URL = '../';
-
-let deferredPrompt: BeforeInstallPromptEvent | null = window.__jaraqehInstallPrompt ?? null;
-let isInstalledSession = false;
-
-function isTrulyStandalone(): boolean {
-  const standaloneMq =
-    typeof window.matchMedia === 'function' &&
-    (window.matchMedia('(display-mode: standalone)').matches ||
-      window.matchMedia('(display-mode: fullscreen)').matches);
-  const iosStandalone = Boolean(
-    (navigator as Navigator & { standalone?: boolean }).standalone
-  );
-  return standaloneMq || iosStandalone;
+// Strict check: NEVER use localStorage or serviceWorker.controller to guess installed state!
+function isRunningStandalone(): boolean {
+  const dmStandalone = window.matchMedia('(display-mode: standalone)').matches;
+  const dmFullscreen = window.matchMedia('(display-mode: fullscreen)').matches;
+  const iosStandalone = Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+  return dmStandalone || dmFullscreen || iosStandalone;
 }
 
-function detectEnvironment(): 'ios' | 'inapp' | 'other' {
+function getPlatformGuide(): { title: string; steps: string[] } {
   const ua = navigator.userAgent || '';
-  if (/Telegram|Instagram|Rubika|Eitaa|Bale|FBAN|FBAV|Line|MicroMessenger/i.test(ua)) {
-    return 'inapp';
-  }
-  const isIos =
-    /iPad|iPhone|iPod/i.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (isIos) return 'ios';
-  return 'other';
-}
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isInApp = /Telegram|Instagram|FBAN|FBAV|Rubika|Bale|Eitaa|WhatsApp/i.test(ua);
 
-function applyInstalledUI(note = 'جرقه روی گوشی‌ات نصب شد.'): void {
-  isInstalledSession = true;
-  if (installBtn) installBtn.disabled = false;
-  if (installBtnLabel) installBtnLabel.textContent = 'اجرای جرقه';
-  // Hide secondary duplicate link when installed so only ONE crisp CTA is shown
-  if (browserLink) browserLink.hidden = true;
-  if (statusNote) statusNote.textContent = note;
-  if (guidePanel) guidePanel.hidden = true;
-}
-
-function showFallbackGuide(): void {
-  if (!guidePanel || !guideTitle || !guideList) return;
-  const env = detectEnvironment();
-  guideList.innerHTML = '';
-
-  let steps: string[] = [];
-  if (env === 'inapp') {
-    guideTitle.textContent = 'باز کردن در مرورگر اصلی';
-    steps = [
-      'دکمه منو در گوشه بالای صفحه را بزن.',
-      'گزینه باز کردن در کروم یا سافاری را انتخاب کن.',
-      'آنجا روی «دانلود وب‌اپ» بزن تا مستقیم نصب شود.',
-    ];
-  } else if (env === 'ios') {
-    guideTitle.textContent = 'اضافه کردن روی آیفون';
-    steps = [
-      'در پایین سافاری روی دکمه اشتراک‌گذاری (Share) بزن.',
-      'گزینه «Add to Home Screen» را انتخاب کن.',
-      'دکمه «Add» را بزن تا جرقه کنار برنامه‌هایت قرار بگیرد.',
-    ];
-  } else {
-    guideTitle.textContent = 'نصب از مرورگر';
-    steps = [
-      'منوی مرورگر را باز کن.',
-      'گزینه «Install app» یا «Add to Home screen» را بزن.',
-      'تایید کن تا آیکون جرقه روی صفحه اصلی اضافه شود.',
-    ];
+  if (isIOS) {
+    return {
+      title: 'نصب در آیفون',
+      steps: [
+        'اگر در برنامه دیگری هستی، لینک را با Safari باز کن.',
+        'دکمه Share (اشتراک‌گذاری) پایین مرورگر را بزن.',
+        'گزینه Add to Home Screen را انتخاب کن و Add را بزن.',
+      ],
+    };
   }
 
-  for (const s of steps) {
+  if (isInApp) {
+    return {
+      title: 'باز کردن در Chrome برای نصب مستقیم',
+      steps: [
+        'منوی سه‌نقطه بالای همین صفحه را بزن.',
+        'گزینه Open in Chrome / باز کردن در مرورگر را انتخاب کن.',
+        'در صفحه Chrome دکمه «دانلود وب‌اپ» مستقیم پنجره نصب را باز می‌کند.',
+      ],
+    };
+  }
+
+  return {
+    title: 'افزودن به صفحه اصلی',
+    steps: [
+      'اگر پنجره نصب خودکار باز نشد، این لینک را در Chrome باز کن.',
+      'منوی مرورگر را بزن و گزینه Install app یا Add to Home screen را انتخاب کن.',
+      'پس از افزودن، آیکون جرقه مستقیم روی صفحه اصلی گوشی قرار می‌گیرد.',
+    ],
+  };
+}
+
+function showGuide(): void {
+  if (!guideCard || !guideTitle || !guideSteps) return;
+  const guide = getPlatformGuide();
+  guideTitle.textContent = guide.title;
+  guideSteps.innerHTML = '';
+  for (const step of guide.steps) {
     const li = document.createElement('li');
-    li.textContent = s;
-    guideList.appendChild(li);
+    li.textContent = step;
+    guideSteps.appendChild(li);
   }
-  guidePanel.hidden = false;
+  guideCard.hidden = false;
+  guideCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-async function copyCurrentUrl(): Promise<void> {
-  const url = window.location.href;
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(url);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = url;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    if (copyBtnLabel) copyBtnLabel.textContent = 'کپی شد';
-    window.setTimeout(() => {
-      if (copyBtnLabel) copyBtnLabel.textContent = 'کپی لینک صفحه';
-    }, 1800);
-  } catch {
-    if (copyBtnLabel) copyBtnLabel.textContent = 'کپی انجام نشد';
+function applyStandaloneUi(): void {
+  if (installBtnLabel) installBtnLabel.textContent = 'اجرای جرقه';
+  if (installBtn) installBtn.dataset.state = 'standalone';
+  if (browserLink) browserLink.hidden = true;
+  if (statusLine) statusLine.textContent = 'جرقه هم‌اکنون به‌صورت برنامه باز شده است.';
+}
+
+function applyDefaultBrowserUi(): void {
+  if (installBtnLabel) installBtnLabel.textContent = 'دانلود وب‌اپ';
+  if (installBtn) installBtn.dataset.state = 'ready';
+  if (browserLink) browserLink.hidden = false;
+  if (statusLine) {
+    statusLine.textContent = window.__jaraqehInstallPrompt
+      ? 'آماده نصب مستقیم روی گوشی و دسکتاپ.'
+      : 'روی صفحه اصلی گوشی اضافه میشه تا با یه تپ بازش کنی.';
   }
 }
 
-// Register the MAIN Service Worker on scope ../ (/Jaraqeh/)
+// Register root Service Worker so Chrome recognizes installability on /Jaraqeh/ scope
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('../sw.js', { scope: '../', updateViaCache: 'none' })
-      .catch(() => {
-        // ignore in restricted environments
-      });
+    navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {
+      // ignore if blocked in restricted context
+    });
   });
 }
 
-// Only mark installed when truly running standalone / fullscreen (never false-positive in normal Chrome)
-if (isTrulyStandalone()) {
-  applyInstalledUI('در حال اجرا از نسخه نصب‌شده.');
+if (isRunningStandalone()) {
+  applyStandaloneUi();
+} else {
+  applyDefaultBrowserUi();
 }
 
-window.addEventListener('jaraqeh:prompt-ready', () => {
-  deferredPrompt = window.__jaraqehInstallPrompt;
-});
-
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredPrompt = e as BeforeInstallPromptEvent;
-  window.__jaraqehInstallPrompt = deferredPrompt;
+window.addEventListener('jaraqeh:install-ready', () => {
+  if (!isRunningStandalone()) applyDefaultBrowserUi();
 });
 
 window.addEventListener('appinstalled', () => {
-  deferredPrompt = null;
   window.__jaraqehInstallPrompt = null;
-  applyInstalledUI();
+  if (statusLine) statusLine.textContent = 'جرقه با موفقیت به صفحه اصلی اضافه شد.';
+  if (installBtnLabel) installBtnLabel.textContent = 'اجرای جرقه';
+  if (installBtn) installBtn.dataset.state = 'installed';
+  if (browserLink) browserLink.hidden = true;
+  if (guideCard) guideCard.hidden = true;
 });
 
 installBtn?.addEventListener('click', async () => {
-  if (isInstalledSession) {
-    window.location.href = APP_HOME_URL;
+  if (isRunningStandalone() || installBtn.dataset.state === 'installed') {
+    window.location.href = '../';
     return;
   }
 
-  const promptEvent = deferredPrompt ?? window.__jaraqehInstallPrompt;
-  if (promptEvent) {
-    installBtn.disabled = true;
-    if (installBtnLabel) installBtnLabel.textContent = 'در حال باز کردن...';
+  const deferred = window.__jaraqehInstallPrompt;
+  if (deferred) {
     try {
-      await promptEvent.prompt();
-      const choice = await promptEvent.userChoice;
+      installBtn.dataset.state = 'installing';
+      if (installBtnLabel) installBtnLabel.textContent = 'در حال باز کردن نصب...';
+      await deferred.prompt();
+      const choice = await deferred.userChoice;
+      window.__jaraqehInstallPrompt = null;
       if (choice.outcome === 'accepted') {
-        applyInstalledUI();
+        if (statusLine) statusLine.textContent = 'در حال نصب روی صفحه اصلی...';
       } else {
-        installBtn.disabled = false;
-        if (installBtnLabel) installBtnLabel.textContent = 'دانلود وب‌اپ';
-        if (statusNote) statusNote.textContent = 'نصب لغو شد؛ هر وقت خواستی دوباره بزن.';
+        applyDefaultBrowserUi();
       }
     } catch {
-      installBtn.disabled = false;
-      if (installBtnLabel) installBtnLabel.textContent = 'دانلود وب‌اپ';
-      showFallbackGuide();
-    } finally {
-      deferredPrompt = null;
-      window.__jaraqehInstallPrompt = null;
+      applyDefaultBrowserUi();
+      showGuide();
     }
     return;
   }
 
-  // Fallback only when browser does not expose native beforeinstallprompt
-  showFallbackGuide();
-  if (statusNote) {
-    statusNote.textContent = 'این مرورگر پنجره نصب مستقیم ندارد؛ طبق راهنمای کوتاه زیر جلو برو.';
-  }
+  // Fallback for iOS Safari, Telegram/Instagram in-app browsers, or Chrome Custom Tabs
+  showGuide();
 });
 
 guideClose?.addEventListener('click', () => {
-  if (guidePanel) guidePanel.hidden = true;
+  if (guideCard) guideCard.hidden = true;
 });
 
-copyBtn?.addEventListener('click', () => {
-  void copyCurrentUrl();
+copyBtn?.addEventListener('click', async () => {
+  const url = window.location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    const temp = document.createElement('textarea');
+    temp.value = url;
+    document.body.appendChild(temp);
+    temp.select();
+    document.execCommand('copy');
+    document.body.removeChild(temp);
+  }
+  if (copyLabel) copyLabel.textContent = 'لینک کپی شد';
+  window.setTimeout(() => {
+    if (copyLabel) copyLabel.textContent = 'کپی لینک صفحه';
+  }, 1800);
 });

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { FeedSort, GameItem } from '../types/app';
-import { SPRING_FEED_DECK, getSpring } from '../constants/motion';
 import { toPersianDigits } from '../data/initialData';
 import { hapticService } from '../services/hapticService';
 import { frameScheduler } from '../services/frameScheduler';
@@ -330,7 +329,10 @@ export function FeedView({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => onChangeSort(tab.id)}
+                onClick={() => {
+                  engineControlRef.current?.pause();
+                  onChangeSort(tab.id);
+                }}
                 className={`relative rounded-full px-2.5 py-1 text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   active ? 'bg-white text-[#09090B]' : 'text-white/70'
                 }`}
@@ -380,19 +382,20 @@ export function FeedView({
                 key={activeGame.id}
                 custom={direction}
                 initial={{
-                  y: direction >= 0 ? 68 : -68,
-                  scale: 0.96,
+                  y: direction >= 0 ? 44 : -44,
                   opacity: 0,
                 }}
-                animate={{ y: 0, scale: 1, opacity: 1 }}
+                animate={{ y: 0, opacity: 1 }}
                 exit={{
-                  y: direction >= 0 ? -52 : 52,
-                  scale: 0.94,
+                  y: direction >= 0 ? -36 : 36,
                   opacity: 0,
                 }}
-                transition={getSpring(SPRING_FEED_DECK, springEnabled)}
+                transition={{
+                  duration: springEnabled ? 0.2 : 0.01,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
                 className="contain-feed-card absolute inset-0"
-                style={{ position: 'absolute', inset: 0 }}
+                style={{ position: 'absolute', inset: 0, willChange: 'transform, opacity' }}
               >
                 <FeedGameCard
                   game={activeGame}
