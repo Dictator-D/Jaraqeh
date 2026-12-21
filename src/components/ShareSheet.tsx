@@ -156,7 +156,7 @@ export const ShareSheet = memo(function ShareSheet({
           {mode === 'game' && game ? (
             <>
               <div className="h-14 w-11 shrink-0 overflow-hidden rounded-xl border border-white/10">
-                <GamePosterArtwork variant={game.posterVariant} />
+                <GamePosterArtwork variant={game.posterVariant} coverImage={game.coverImage} />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[14px] font-bold text-white">{game.title}</div>

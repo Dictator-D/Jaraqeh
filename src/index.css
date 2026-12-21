@@ -475,6 +475,173 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* Unified borderless prompt input (zero browser blue focus ring or nested rectangle) */
+.prompt-input-clean,
+.prompt-input-clean:focus,
+.prompt-input-clean:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+  border: none !important;
+  -webkit-appearance: none;
+}
+
+/* GPU-only Google-spectrum rotating border halo for "در حال ساخت" Draft cards */
+@keyframes jaraqehHaloSpin {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) rotate(360deg);
+  }
+}
+
+.build-card-shell {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  padding: 2px;
+  background: #141418;
+  contain: layout paint;
+}
+
+.build-card-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    #4285f4 0deg,
+    #06b6d4 85deg,
+    #8b5cf6 175deg,
+    #f59e0b 265deg,
+    #4285f4 360deg
+  );
+  opacity: 0.92;
+  pointer-events: none;
+  will-change: transform;
+  animation: jaraqehHaloSpin 3.6s linear infinite;
+}
+
+.build-card-ambient {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 190%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 180deg,
+    rgba(66, 133, 244, 0.22) 0deg,
+    rgba(6, 182, 212, 0.16) 90deg,
+    rgba(139, 92, 246, 0.22) 180deg,
+    rgba(245, 158, 11, 0.14) 270deg,
+    rgba(66, 133, 244, 0.22) 360deg
+  );
+  opacity: 0.55;
+  pointer-events: none;
+  will-change: transform;
+  animation: jaraqehHaloSpin 5.2s linear infinite reverse;
+}
+
+.build-card-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: 22px;
+  background: linear-gradient(168deg, #16161c 0%, #0e0e13 60%, #111117 100%);
+  overflow: hidden;
+}
+
+/* Smooth GPU-only micro-pop for checkmarks and badges */
+@keyframes jaraqehMicroPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.75);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.micro-pop {
+  animation: jaraqehMicroPop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Standalone full-screen Editor transition (GPU translate3d + opacity only) */
+.editor-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 56;
+  background: #08080b;
+  transform: translate3d(0, 100%, 0);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out, visibility 0s linear 280ms;
+  will-change: transform, opacity;
+}
+
+.editor-panel[data-editor-open="true"] {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out, visibility 0s linear 0s;
+}
+
+/* Pre-build Q&A overlay (GPU translate3d + opacity only, zero backdrop-filter) */
+.qa-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  background: rgba(5, 5, 8, 0.84);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms ease-out, visibility 0s linear 200ms;
+  will-change: opacity;
+}
+
+.qa-backdrop[data-qa-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 200ms ease-out, visibility 0s linear 0s;
+}
+
+.qa-panel {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: calc(env(safe-area-inset-bottom) + 18px);
+  z-index: 72;
+  max-height: 86%;
+  border-radius: 28px;
+  background: linear-gradient(170deg, #1b1b22 0%, #101015 65%, #121218 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transform: translate3d(0, 28px, 0) scale(0.97);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out, visibility 0s linear 240ms;
+  will-change: transform, opacity;
+}
+
+.qa-panel[data-qa-open="true"] {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out, visibility 0s linear 0s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -412,7 +412,12 @@ export const ProfileView = memo(function ProfileView({
               {drafts.map((d) => (
                 <div key={d.id} className="contain-card flex flex-col">
                   <div className="relative aspect-[3/4] overflow-hidden rounded-[20px] border border-white/10">
-                    <GamePosterArtwork variant={d.posterVariant} />
+                    <GamePosterArtwork variant={d.posterVariant} coverImage={d.coverImage} />
+                    {d.buildStatus === 'building' && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/55 text-[11px] font-extrabold text-[#93C5FD]">
+                        در حال ساخت…
+                      </div>
+                    )}
                   </div>
                   <div className="mt-2 px-1">
                     <div className="truncate text-[13px] font-bold text-[#F5F5F7]">{d.title}</div>
@@ -459,7 +464,7 @@ export const ProfileView = memo(function ProfileView({
                   className="contain-card flex flex-col text-right cursor-pointer"
                 >
                   <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[20px] border border-white/10">
-                    <GamePosterArtwork variant={g.posterVariant} />
+                    <GamePosterArtwork variant={g.posterVariant} coverImage={g.coverImage} />
                   </div>
                   <div className="mt-2 px-1">
                     <div className="truncate text-[13px] font-bold text-[#F5F5F7]">{g.title}</div>
@@ -504,7 +509,7 @@ export const ProfileView = memo(function ProfileView({
                   className="contain-card flex flex-col text-right cursor-pointer"
                 >
                   <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[20px] border border-white/10">
-                    <GamePosterArtwork variant={g.posterVariant} />
+                    <GamePosterArtwork variant={g.posterVariant} coverImage={g.coverImage} />
                   </div>
                   <div className="mt-2 px-1">
                     <div className="truncate text-[13px] font-bold text-[#F5F5F7]">{g.title}</div>

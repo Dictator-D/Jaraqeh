@@ -13,6 +13,7 @@ export type ActiveSheet =
   | 'share'
   | 'comments'
   | 'tweak'
+  | 'editor'
   | 'notifications'
   | 'create'
   | 'creator'
@@ -64,6 +65,7 @@ export interface GameItem {
   id: string;
   engineId: EngineId;
   posterVariant: string;
+  coverImage?: string;
   title: string;
   caption: string;
   hint: string;
@@ -84,11 +86,14 @@ export interface GameItem {
   createdAt: number;
 }
 
+export type DraftBuildStatus = 'building' | 'ready' | 'error';
+
 export interface DraftItem {
   id: string;
   title: string;
   engineId: EngineId;
   posterVariant: string;
+  coverImage?: string;
   category: Exclude<GameCategory, 'همه'>;
   caption: string;
   hint: string;
@@ -96,6 +101,16 @@ export interface DraftItem {
   updatedAt: number;
   isPublished?: boolean;
   customHtml?: string;
+  buildStatus?: DraftBuildStatus;
+  buildProgress?: number; // 0 to 100
+  buildStageLabel?: string;
+  buildStartedAt?: number;
+  buildPrompt?: string;
+  creatorHandle?: string;
+  isRemix?: boolean;
+  sourceGameId?: string;
+  lastError?: string | null;
+  firstPromptAsked?: boolean;
 }
 
 export interface CommentItem {

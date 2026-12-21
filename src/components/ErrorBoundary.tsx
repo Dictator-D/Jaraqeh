@@ -3,31 +3,37 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 interface ErrorBoundaryProps {
   children: ReactNode;
   fallbackTitle?: string;
+  actionLabel?: string;
   onRetry?: () => void;
+  onErrorDetected?: (message: string) => void;
 }
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  message: string;
 }
 
 /**
  * Granular Error Boundary (ARCH-FAULT-BOUNDARIES)
- * Isolates Canvas game failures, HTML5 sandbox snippets, and modal sheets
- * with a sleek smoked-obsidian recovery UI and 1-tap retry.
+ * Isolates Canvas game failures, editor previews, and modal sheets
+ * with a sleek smoked-obsidian recovery UI and 1-tap auto-fix recovery.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  public state: ErrorBoundaryState = { hasError: false };
+  public state: ErrorBoundaryState = { hasError: false, message: '' };
 
-  public static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'خطای غیرمنتظره در اجرای این بخش',
+    };
   }
 
-  public componentDidCatch(_error: Error, _info: ErrorInfo): void {
-    // Contained gracefully within the boundary without crashing the shell
+  public componentDidCatch(error: Error, _info: ErrorInfo): void {
+    this.props.onErrorDetected?.(error?.message || 'خطای زمان اجرا');
   }
 
   private handleRetry = (): void => {
-    this.setState({ hasError: false });
+    this.setState({ hasError: false, message: '' });
     this.props.onRetry?.();
   };
 
@@ -35,19 +41,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.hasError) {
       return (
         <div className="flex h-full w-full items-center justify-center p-5">
-          <div className="glass-static flex w-full max-w-[280px] flex-col items-center rounded-[24px] p-6 text-center">
-            <div className="text-[15px] font-extrabold text-[#F5F5F7]">
-              {this.props.fallbackTitle ?? 'یه لحظه متوقف شد'}
+          <div className="glass-static flex w-full max-w-[290px] flex-col items-center rounded-[24px] p-5 text-center">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-[#FF375F]/35 bg-[#FF375F]/15 text-[16px] font-black text-[#FF375F]">
+              !
             </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-[#8E8E98]">
-              مشکلی توی این بخش پیش اومد، ولی بقیه اپ کاملاً سالمه.
+            <div className="text-[14.5px] font-extrabold text-[#F5F5F7]">
+              {this.props.fallbackTitle ?? 'خطایی شناسایی شد'}
+            </div>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#A1A1AA]">
+              {this.state.message || 'مشکلی پیش اومد؛ با یک لمس قابل رفع و بازسازیه.'}
             </p>
             <button
               type="button"
               onClick={this.handleRetry}
-              className="liquid-glass-bright mt-4 h-[40px] w-full rounded-full text-[13px] font-bold text-[#09090B] cursor-pointer"
+              className="liquid-glass-bright mt-4 h-[40px] w-full rounded-full text-[13px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
             >
-              تلاش مجدد
+              {this.props.actionLabel ?? 'رفع خطا'}
             </button>
           </div>
         </div>

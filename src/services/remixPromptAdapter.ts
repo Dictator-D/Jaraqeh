@@ -20,7 +20,7 @@ export interface RemixPromptResponse {
 /**
  * Backend-ready async adapter interface for Remix Prompt commands.
  * Swap `activeRemixPromptAdapter` with a real API client in the future
- * without changing a single line inside TweakRemixSheet UI.
+ * without changing a single line inside GameEditorView UI.
  */
 export interface RemixPromptAdapter {
   name: string;

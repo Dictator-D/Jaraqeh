@@ -7,9 +7,7 @@ import type {
   BlockedAccount,
   CommentItem,
   DraftItem,
-  EngineId,
   FeedSort,
-  GameConfig,
   GameItem,
   HistoryEntry,
   NotificationItem,
@@ -33,8 +31,8 @@ import { FloatingSplitDock } from './components/FloatingSplitDock';
 import { PlaylistsDrawer } from './components/PlaylistsDrawer';
 import { ShareSheet } from './components/ShareSheet';
 import { SettingsView } from './components/SettingsView';
-import { TweakRemixSheet } from './components/TweakRemixSheet';
-import { CreateStudioSheet } from './components/CreateStudioSheet';
+import { CreateStudioSheet, type StudioTab } from './components/CreateStudioSheet';
+import { GameEditorView, type EditorSubmitPayload, type EditorTarget } from './components/GameEditorView';
 import { CommentsSheet } from './components/CommentsSheet';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { CreatorModal } from './components/CreatorModal';
@@ -43,6 +41,7 @@ import { GamePosterArtwork } from './components/GamePosterArtwork';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastHost } from './components/ToastHost';
 import { FpsHudOverlay } from './components/FpsHudOverlay';
+import { generateAutoCover } from './services/coverService';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
@@ -91,6 +90,8 @@ export default function App() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [deckDirection, setDeckDirection] = useState(1);
   const [selectedGame, setSelectedGame] = useState<GameItem | null>(null);
+  const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
+  const [studioInitialTab, setStudioInitialTab] = useState<StudioTab>('prompt');
   const [selectedCreatorHandle, setSelectedCreatorHandle] = useState<string | null>(null);
   const [isPageHidden, setIsPageHidden] = useState(() =>
     typeof document !== 'undefined' ? document.hidden : false
@@ -226,6 +227,7 @@ export default function App() {
       share: ['share', 'شیت اشتراک'],
       comments: ['comments', 'شیت کامنت'],
       tweak: ['tweak', 'شیت ریمیکس'],
+      editor: ['editor', 'ادیتور بازی'],
       create: ['create', 'استودیو ساخت'],
       settings: ['settings', 'تنظیمات'],
       notifications: ['notifications', 'اعلان‌ها'],
@@ -329,6 +331,7 @@ export default function App() {
     activeSheet === 'share' ||
     activeSheet === 'comments' ||
     activeSheet === 'tweak' ||
+    activeSheet === 'editor' ||
     activeSheet === 'notifications' ||
     activeSheet === 'create' ||
     activeSheet === 'creator' ||
@@ -464,16 +467,139 @@ export default function App() {
     [games]
   );
 
-  const handleSaveRemix = useCallback(
-    (baseGame: GameItem, title: string, config: GameConfig) => {
-      const cleanBase = title.replace(/(\s*\(ریمیکس\)\s*)+$/g, '').trim();
-      const safeTitle = `${cleanBase || baseGame.title} (ریمیکس)`;
-      const id = `remix-${Date.now()}`;
-      const newGame: GameItem = {
-        ...baseGame,
-        id,
-        title: safeTitle,
-        caption: `ریمیکس‌شده توسط @${user.handle}`,
+  // Drive smooth build progress for any Draft currently in 'building' state
+  const hasBuildingDrafts = drafts.some((d) => d.buildStatus === 'building');
+  useEffect(() => {
+    if (!hasBuildingDrafts) return;
+    const timer = window.setInterval(() => {
+      let finishedTitles: string[] = [];
+      setDrafts((prev) => {
+        let changed = false;
+        const next = prev.map((d) => {
+          if (d.buildStatus !== 'building') return d;
+          changed = true;
+          const nextProgress = Math.min(100, (d.buildProgress ?? 0) + 6);
+          if (nextProgress >= 100) {
+            finishedTitles.push(d.title);
+            return {
+              ...d,
+              buildStatus: 'ready' as const,
+              buildProgress: 100,
+              buildStageLabel: 'آماده اجرا',
+              updatedAt: Date.now(),
+            };
+          }
+          const stageLabel =
+            nextProgress < 30
+              ? 'تحلیل ایده و فیزیک...'
+              : nextProgress < 60
+                ? 'تنظیم کنترل‌ها و صدا...'
+                : nextProgress < 88
+                  ? 'آماده‌سازی کاور و بررسی خطا...'
+                  : 'نهایی‌سازی پیش‌نویس...';
+          return {
+            ...d,
+            buildProgress: nextProgress,
+            buildStageLabel: stageLabel,
+          };
+        });
+        if (changed && finishedTitles.length > 0) {
+          storageService.setDrafts(next);
+          storageService.flushNow();
+        }
+        return changed ? next : prev;
+      });
+      if (finishedTitles.length > 0) {
+        soundService.playBonus();
+        showToast(`«${finishedTitles[0]}» در پیش‌نویس‌ها آماده شد!`);
+      }
+    }, 170);
+    return () => window.clearInterval(timer);
+  }, [hasBuildingDrafts, showToast]);
+
+  const handleOpenEditorTarget = useCallback((target: EditorTarget) => {
+    soundService.playTick();
+    setEditorTarget(target);
+    setActiveSheet('editor');
+  }, []);
+
+  const handleQueueBuild = useCallback(
+    (payload: EditorSubmitPayload) => {
+      const stamp = Date.now();
+      const draftId = payload.existingDraftId || `draft-${stamp}`;
+      const coverImage =
+        payload.coverImage ||
+        generateAutoCover(payload.title, payload.category, payload.config, payload.engineId);
+
+      const newDraft: DraftItem = {
+        id: draftId,
+        title: payload.title,
+        engineId: payload.engineId,
+        posterVariant: payload.posterVariant,
+        coverImage,
+        category: payload.category,
+        caption: payload.caption,
+        hint: payload.hint,
+        config: payload.config,
+        updatedAt: stamp,
+        isPublished: false,
+        buildStatus: 'building',
+        buildProgress: 8,
+        buildStageLabel: 'تحلیل ایده و فیزیک...',
+        buildStartedAt: stamp,
+        buildPrompt: payload.buildPrompt,
+        creatorHandle: user.handle,
+        isRemix: payload.isRemix,
+        sourceGameId: payload.sourceGameId,
+        firstPromptAsked: payload.firstPromptAsked,
+      };
+
+      setDrafts((prev) => {
+        const exists = prev.some((d) => d.id === draftId);
+        const next = exists
+          ? prev.map((d) => (d.id === draftId ? newDraft : d))
+          : [newDraft, ...prev];
+        storageService.setDrafts(next);
+        return next;
+      });
+
+      if (payload.isRemix) {
+        setQuests((prev) => {
+          const next = prev.map((q) =>
+            q.id === 'q2' ? { ...q, progress: Math.min(q.target, q.progress + 1) } : q
+          );
+          storageService.setQuests(next);
+          return next;
+        });
+      }
+
+      // Close Editor and land on Drafts so user watches the GPU-only halo build card
+      setEditorTarget(null);
+      setStudioInitialTab('drafts');
+      setActiveSheet(null);
+      setActiveTab('drafts');
+      soundService.playTick();
+      showToast(`«${payload.title}» وارد صف ساخت شد`);
+    },
+    [user.handle, showToast]
+  );
+
+  const handlePublishDraft = useCallback(
+    (draft: DraftItem) => {
+      if (draft.buildStatus === 'building') return;
+      const stamp = Date.now();
+      const coverImage =
+        draft.coverImage ||
+        generateAutoCover(draft.title, draft.category, draft.config, draft.engineId);
+      const publishedGame: GameItem = {
+        id: `pub-${draft.id}-${stamp}`,
+        engineId: draft.engineId,
+        posterVariant: draft.posterVariant,
+        coverImage,
+        title: draft.title,
+        caption: draft.caption || `ساخته‌شده توسط @${user.handle}`,
+        hint: draft.hint,
+        category: draft.category,
         creatorHandle: user.handle,
         creatorName: user.displayName,
         creatorVerified: user.verified,
@@ -481,129 +607,42 @@ export default function App() {
         likes: 0,
         commentsCount: 0,
         remixes: 0,
-        livePlayers: 12,
+        livePlayers: 14,
         challengeCode: `JRQ-${Math.floor(100 + Math.random() * 899)}`,
-        config,
-        isRemix: true,
+        config: draft.config,
+        isRemix: draft.isRemix,
         isUserCreated: true,
-        createdAt: Date.now(),
-      };
-      const newDraft: DraftItem = {
-        id: `draft-${Date.now()}`,
-        title,
-        engineId: baseGame.engineId,
-        posterVariant: baseGame.posterVariant,
-        category: baseGame.category,
-        caption: newGame.caption,
-        hint: baseGame.hint,
-        config,
-        updatedAt: Date.now(),
-        isPublished: true,
-      };
-      setGames((prev) => {
-        const next = [newGame, ...prev];
-        storageService.setCustomGames(next.filter((g) => g.isUserCreated));
-        return next;
-      });
-      setDrafts((prev) => {
-        const next = [newDraft, ...prev];
-        storageService.setDrafts(next);
-        return next;
-      });
-      setQuests((prev) => {
-        const next = prev.map((q) =>
-          q.id === 'q2' ? { ...q, progress: Math.min(q.target, q.progress + 1) } : q
-        );
-        storageService.setQuests(next);
-        return next;
-      });
-      setActiveSheet(null);
-      setPlaylistFilter('all');
-      setCurrentIndex(0);
-      setActiveTab('feed');
-      showToast('ریمیکس ذخیره شد و رفت روی فید!');
-    },
-    [user, showToast]
-  );
-
-  const handleCreateStudioGame = useCallback(
-    (payload: {
-      title: string;
-      caption: string;
-      engineId: Exclude<EngineId, 'custom-html'>;
-      posterVariant: string;
-      category: GameItem['category'];
-      config: GameConfig;
-      saveAsDraftOnly?: boolean;
-    }) => {
-      const stamp = Date.now();
-      const hint =
-        payload.engineId === 'spark-bounce'
-          ? 'بکش یا ضربه بزن'
-          : payload.engineId === 'flux-pop'
-            ? 'هم‌رنگ حلقه رو بترکون'
-            : 'ضربه بزن و امتیاز بگیر';
-
-      const newDraft: DraftItem = {
-        id: `draft-${stamp}`,
-        title: payload.title,
-        engineId: payload.engineId,
-        posterVariant: payload.posterVariant,
-        category: payload.category,
-        caption: payload.caption,
-        hint,
-        config: payload.config,
-        updatedAt: stamp,
-        isPublished: !payload.saveAsDraftOnly,
-      };
-      setDrafts((prev) => {
-        const next = [newDraft, ...prev];
-        storageService.setDrafts(next);
-        return next;
-      });
-
-      if (payload.saveAsDraftOnly) {
-        showToast('در پیش‌نویس‌ها ذخیره شد!');
-        return;
-      }
-
-      const newGame: GameItem = {
-        id: `created-${stamp}`,
-        engineId: payload.engineId,
-        posterVariant: payload.posterVariant,
-        title: payload.title,
-        caption: payload.caption,
-        hint,
-        category: payload.category,
-        creatorHandle: user.handle,
-        creatorName: user.displayName,
-        creatorVerified: user.verified,
-        creatorAvatarId: user.avatarId,
-        likes: 1,
-        commentsCount: 0,
-        remixes: 0,
-        livePlayers: 24,
-        challengeCode: `JRQ-${Math.floor(100 + Math.random() * 899)}`,
-        config: payload.config,
-        isUserCreated: true,
+        customHtml: draft.customHtml,
         createdAt: stamp,
       };
       setGames((prev) => {
-        const next = [newGame, ...prev];
+        const next = [publishedGame, ...prev];
         storageService.setCustomGames(next.filter((g) => g.isUserCreated));
+        return next;
+      });
+      setDrafts((prev) => {
+        const next = prev.map((d) =>
+          d.id === draft.id ? { ...d, isPublished: true, coverImage, updatedAt: stamp } : d
+        );
+        storageService.setDrafts(next);
         return next;
       });
       setActiveSheet(null);
       setPlaylistFilter('all');
       setCurrentIndex(0);
       setActiveTab('feed');
-      showToast('بازی جدیدت ساخته شد!');
+      soundService.playBonus();
+      showToast(`«${draft.title}» در فید منتشر شد`);
     },
     [user, showToast]
   );
 
   const handlePlayDraft = useCallback(
     (draft: DraftItem) => {
+      if (draft.buildStatus === 'building') {
+        showToast('بازی هنوز در حال ساخت است');
+        return;
+      }
       const existing = games.find((g) => g.title === draft.title && g.engineId === draft.engineId);
       if (existing) {
         handlePlayGameById(existing.id);
@@ -613,11 +652,12 @@ export default function App() {
         id: `draft-play-${draft.id}`,
         engineId: draft.engineId,
         posterVariant: draft.posterVariant,
+        coverImage: draft.coverImage,
         title: draft.title,
         caption: draft.caption,
         hint: draft.hint,
         category: draft.category,
-        creatorHandle: user.handle,
+        creatorHandle: draft.creatorHandle || user.handle,
         creatorName: user.displayName,
         creatorVerified: user.verified,
         creatorAvatarId: user.avatarId,
@@ -635,34 +675,29 @@ export default function App() {
       setCurrentIndex(0);
       setActiveTab('feed');
     },
-    [games, user, handlePlayGameById]
+    [games, user, handlePlayGameById, showToast]
   );
 
-  const handleTweakDraft = useCallback((draft: DraftItem) => {
-    const asGame: GameItem = {
-      id: draft.id,
-      engineId: draft.engineId,
-      posterVariant: draft.posterVariant,
-      title: draft.title,
-      caption: draft.caption,
-      hint: draft.hint,
-      category: draft.category,
-      creatorHandle: user.handle,
-      creatorName: user.displayName,
-      creatorVerified: user.verified,
-      creatorAvatarId: user.avatarId,
-      likes: 0,
-      commentsCount: 0,
-      remixes: 0,
-      livePlayers: 1,
-      challengeCode: 'JRQ-DRF',
-      config: draft.config,
-      customHtml: draft.customHtml,
-      createdAt: draft.updatedAt,
-    };
-    setSelectedGame(asGame);
-    setActiveSheet('tweak');
-  }, [user]);
+  const handleTweakDraft = useCallback(
+    (draft: DraftItem) => {
+      if (draft.buildStatus === 'building') return;
+      handleOpenEditorTarget({
+        source: 'draft',
+        id: draft.id,
+        title: draft.title,
+        caption: draft.caption,
+        hint: draft.hint,
+        engineId: draft.engineId,
+        posterVariant: draft.posterVariant,
+        coverImage: draft.coverImage,
+        category: draft.category,
+        config: { ...draft.config, palette: { ...draft.config.palette } },
+        sourceGameId: draft.sourceGameId,
+        firstPromptAsked: draft.firstPromptAsked ?? true,
+      });
+    },
+    [handleOpenEditorTarget]
+  );
 
   const handleDeleteDraft = useCallback((id: string) => {
     setDrafts((prev) => {
@@ -864,9 +899,20 @@ export default function App() {
                     soundService.playTick();
                   }}
                   onOpenTweak={(game) => {
-                    setSelectedGame(game);
-                    setActiveSheet('tweak');
-                    soundService.playTick();
+                    handleOpenEditorTarget({
+                      source: 'remix',
+                      id: game.id,
+                      title: game.title,
+                      caption: game.caption,
+                      hint: game.hint,
+                      engineId: game.engineId,
+                      posterVariant: game.posterVariant,
+                      coverImage: game.coverImage,
+                      category: game.category,
+                      config: { ...game.config, palette: { ...game.config.palette } },
+                      sourceGameId: game.id,
+                      firstPromptAsked: false,
+                    });
                   }}
                   onOpenShare={(game) => {
                     setSelectedGame(game);
@@ -915,12 +961,17 @@ export default function App() {
               <ErrorBoundary fallbackTitle="ساخته‌ها متوقف شد">
                 <DraftsView
                   drafts={drafts}
+                  userHandle={user.handle}
                   springEnabled={springEnabled}
                   isTabActive={activeTab === 'drafts'}
                   onPlayDraft={handlePlayDraft}
                   onTweakDraft={handleTweakDraft}
+                  onPublishDraft={handlePublishDraft}
                   onDeleteDraft={handleDeleteDraft}
-                  onOpenCreate={() => setActiveSheet('create')}
+                  onOpenCreate={() => {
+                    setStudioInitialTab('prompt');
+                    setActiveSheet('create');
+                  }}
                 />
               </ErrorBoundary>
             </div>
@@ -1021,27 +1072,32 @@ export default function App() {
           />
         </ErrorBoundary>
 
-        {/* Live Tweak & Remix Sheet */}
-        <ErrorBoundary fallbackTitle="تغییر سریع متوقف شد" onRetry={handleCloseSheet}>
-          <TweakRemixSheet
-            open={activeSheet === 'tweak'}
-            game={selectedGame ?? activeFeedGame}
+        {/* Standalone Loopit-style Game & Remix Editor (NO instant apply / NO direct feed publish) */}
+        <ErrorBoundary fallbackTitle="ادیتور بازی متوقف شد" actionLabel="رفع خطا" onRetry={handleCloseSheet}>
+          <GameEditorView
+            open={activeSheet === 'editor'}
+            target={editorTarget}
             springEnabled={springEnabled}
+            userHandle={user.handle}
             onClose={handleCloseSheet}
-            onSaveRemix={handleSaveRemix}
+            onQueueBuild={handleQueueBuild}
             onToast={showToast}
           />
         </ErrorBoundary>
 
-        {/* Create Studio Sheet (Loopit-inspired, Zero HTML5) */}
-        <ErrorBoundary fallbackTitle="استودیو ساخت متوقف شد" onRetry={handleCloseSheet}>
+        {/* Create Studio Sheet (Loopit hub: Prompt + Templates + Drafts) */}
+        <ErrorBoundary fallbackTitle="استودیو ساخت متوقف شد" actionLabel="رفع خطا" onRetry={handleCloseSheet}>
           <CreateStudioSheet
             open={activeSheet === 'create'}
             springEnabled={springEnabled}
             drafts={drafts}
+            userHandle={user.handle}
+            initialTab={studioInitialTab}
             onClose={handleCloseSheet}
-            onCreateGame={handleCreateStudioGame}
+            onQueueBuild={handleQueueBuild}
+            onOpenEditorTarget={handleOpenEditorTarget}
             onPlayDraft={handlePlayDraft}
+            onPublishDraft={handlePublishDraft}
             onDeleteDraft={handleDeleteDraft}
             onToast={showToast}
           />

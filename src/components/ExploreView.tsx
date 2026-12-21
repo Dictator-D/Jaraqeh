@@ -137,7 +137,7 @@ export const ExploreView = memo(function ExploreView({
               onClick={() => onPlayGame(game.id)}
               className="contain-card group relative aspect-[3/4] overflow-hidden rounded-[24px] border border-white/12 bg-[#161618] text-right shadow-lg cursor-pointer"
             >
-              <GamePosterArtwork variant={game.posterVariant} />
+              <GamePosterArtwork variant={game.posterVariant} coverImage={game.coverImage} />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/88 via-black/48 to-transparent" />
 
               {/* Top-left subtle live count (zero blur) */}

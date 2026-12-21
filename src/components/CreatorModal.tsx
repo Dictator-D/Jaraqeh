@@ -116,7 +116,7 @@ export function CreatorModal({
                     }}
                     className="relative aspect-[3/4] overflow-hidden rounded-[16px] border border-white/10 cursor-pointer"
                   >
-                    <GamePosterArtwork variant={g.posterVariant} />
+                    <GamePosterArtwork variant={g.posterVariant} coverImage={g.coverImage} />
                     <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-1.5 text-right">
                       <div className="truncate text-[10.5px] font-bold text-white">{g.title}</div>
                     </div>

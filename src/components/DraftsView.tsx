@@ -10,29 +10,84 @@ import { IncinerationOverlay } from './IncinerationOverlay';
 
 interface DraftsViewProps {
   drafts: DraftItem[];
+  userHandle: string;
   isTabActive?: boolean;
   springEnabled: boolean;
   onPlayDraft: (draft: DraftItem) => void;
   onTweakDraft: (draft: DraftItem) => void;
+  onPublishDraft: (draft: DraftItem) => void;
   onDeleteDraft: (id: string) => void;
   onOpenCreate: () => void;
 }
 
+export const CircularBuildRing = memo(function CircularBuildRing({
+  progress,
+}: {
+  progress: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+  const r = 24;
+  const circumference = 2 * Math.PI * r;
+  const dashOffset = circumference * (1 - clamped / 100);
+
+  return (
+    <div className="relative flex h-[60px] w-[60px] shrink-0 items-center justify-center">
+      <svg className="h-full w-full -rotate-90" viewBox="0 0 60 60" aria-hidden="true">
+        <defs>
+          <linearGradient id="jaraqehBuildGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#4285F4" />
+            <stop offset="38%" stopColor="#06B6D4" />
+            <stop offset="72%" stopColor="#8B5CF6" />
+            <stop offset="100%" stopColor="#F59E0B" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="30"
+          cy="30"
+          r={r}
+          fill="none"
+          stroke="rgba(255,255,255,0.12)"
+          strokeWidth="4.5"
+        />
+        <circle
+          cx="30"
+          cy="30"
+          r={r}
+          fill="none"
+          stroke="url(#jaraqehBuildGrad)"
+          strokeWidth="4.5"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 140ms linear' }}
+        />
+      </svg>
+      <span className="absolute text-[11.5px] font-extrabold text-white tabular-nums">
+        {toPersianDigits(clamped)}٪
+      </span>
+    </div>
+  );
+});
+
 interface DraftCardRowProps {
   draft: DraftItem;
+  userHandle: string;
   index: number;
   springEnabled: boolean;
   onPlay: (draft: DraftItem) => void;
   onTweak: (draft: DraftItem) => void;
+  onPublish: (draft: DraftItem) => void;
   onDeleteCommitted: (id: string) => void;
 }
 
 const DraftCardRow = memo(function DraftCardRow({
   draft,
+  userHandle,
   index,
   springEnabled,
   onPlay,
   onTweak,
+  onPublish,
   onDeleteCommitted,
 }: DraftCardRowProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
@@ -44,7 +99,6 @@ const DraftCardRow = memo(function DraftCardRow({
 
   const handleIgnite = useCallback(() => {
     if (phase !== 'idle') return;
-    // ARCH-FASTDOM-BATCH: Measure trash mouth offset relative to card once before animation
     const cardEl = outerRef.current;
     const btnEl = trashBtnRef.current;
     if (cardEl && btnEl) {
@@ -66,10 +120,41 @@ const DraftCardRow = memo(function DraftCardRow({
     }, 240);
   }, [draft.id, onDeleteCommitted]);
 
+  const ownerHandle = draft.creatorHandle || userHandle;
+
+  // GPU-only Google-spectrum rotating halo card while draft is building
+  if (draft.buildStatus === 'building') {
+    const progress = draft.buildProgress ?? 12;
+    return (
+      <div className="build-card-shell">
+        <div className="build-card-spinner" aria-hidden="true" />
+        <div className="build-card-ambient" aria-hidden="true" />
+        <div className="build-card-inner flex items-center gap-3.5 p-3">
+          <CircularBuildRing progress={progress} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#4285F4]" aria-hidden="true" />
+              <span className="text-[11px] font-bold text-[#93C5FD]">در حال ساخت</span>
+            </div>
+            <div className="mt-0.5 truncate text-[14.5px] font-extrabold text-white">
+              {draft.title}
+            </div>
+            <div className="mt-0.5 truncate text-[11.5px] text-white/60">
+              {draft.buildStageLabel || 'آماده‌سازی ساختار بازی...'}
+            </div>
+            <div dir="ltr" className="mt-1 inline-block text-[10.5px] font-semibold text-white/45">
+              @{ownerHandle}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <motion.div
       ref={outerRef}
-      initial={springEnabled ? { opacity: 0, y: 18, scale: 0.96 } : false}
+      initial={springEnabled ? { opacity: 0, y: 14, scale: 0.97 } : false}
       animate={
         phase === 'collapsing'
           ? { height: 0, opacity: 0, marginBottom: -12 }
@@ -78,12 +163,11 @@ const DraftCardRow = memo(function DraftCardRow({
       transition={
         phase === 'collapsing'
           ? { duration: 0.24, ease: [0.4, 0, 0.2, 1] }
-          : { delay: springEnabled ? index * 0.04 : 0, ...getSpring(SPRING_TACTILE_TAP, springEnabled) }
+          : { delay: springEnabled ? Math.min(index, 6) * 0.03 : 0, ...getSpring(SPRING_TACTILE_TAP, springEnabled) }
       }
       className="relative"
       style={{ overflow: phase === 'collapsing' ? 'hidden' : 'visible' }}
     >
-      {/* Card body erased strictly Left-to-Right via GPU-composited scaleX curtain */}
       <div
         ref={bodyRef}
         className="glass-static contain-card flex items-center gap-3 rounded-[22px] p-2.5"
@@ -93,17 +177,42 @@ const DraftCardRow = memo(function DraftCardRow({
           onClick={() => onPlay(draft)}
           disabled={phase !== 'idle'}
           aria-label={`اجرای ${draft.title}`}
-          className="relative h-[86px] w-[66px] shrink-0 overflow-hidden rounded-[16px] border border-white/10 cursor-pointer disabled:cursor-default"
+          className="relative h-[92px] w-[70px] shrink-0 overflow-hidden rounded-[16px] border border-white/10 cursor-pointer disabled:cursor-default"
         >
-          <GamePosterArtwork variant={draft.posterVariant} />
+          <GamePosterArtwork variant={draft.posterVariant} coverImage={draft.coverImage} />
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14.5px] font-bold text-white">{draft.title}</div>
-          <div className="mt-0.5 text-[11.5px] text-white/55">
-            {draft.category} · سرعت {toPersianDigits(draft.config.speed.toFixed(1))}x
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[14.5px] font-extrabold text-white">{draft.title}</span>
           </div>
-          <p className="mt-1 truncate text-[11.5px] text-white/65">{draft.caption}</p>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/55">
+            <span dir="ltr" className="font-semibold text-white/70">@{ownerHandle}</span>
+            <span>·</span>
+            <span>{draft.category}</span>
+          </div>
+          <p className="mt-1 truncate text-[11.5px] text-white/60">{draft.caption}</p>
+          <div className="mt-2 flex items-center gap-1.5">
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                draft.isPublished
+                  ? 'bg-[#30D158]/16 text-[#30D158]'
+                  : 'bg-white/[0.08] text-white/75'
+              }`}
+            >
+              {draft.isPublished ? 'منتشر شده' : 'پیش‌نویس خصوصی'}
+            </span>
+            {!draft.isPublished && (
+              <button
+                type="button"
+                disabled={phase !== 'idle'}
+                onClick={() => onPublish(draft)}
+                className="rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
+              >
+                انتشار در فید
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-col gap-1.5">
@@ -162,7 +271,6 @@ const DraftCardRow = memo(function DraftCardRow({
         }}
       />
 
-      {/* Physical Left-to-Right Fire, Ash & Smoke Overlay */}
       {phase === 'burning' && (
         <IncinerationOverlay
           id={draft.id}
@@ -179,18 +287,22 @@ const DraftCardRow = memo(function DraftCardRow({
 
 export const DraftsView = memo(function DraftsView({
   drafts,
+  userHandle,
   springEnabled,
   onPlayDraft,
   onTweakDraft,
+  onPublishDraft,
   onDeleteDraft,
   onOpenCreate,
 }: DraftsViewProps) {
   return (
-    <div className="no-scrollbar h-full overflow-y-auto bg-black px-4 pb-[118px] pt-3">
+    <div className="no-scrollbar h-full overflow-y-auto bg-black px-4 pb-[128px] pt-3">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h1 className="text-[22px] font-extrabold text-white">ساخته‌ها</h1>
-          <p className="text-[12px] text-white/55">پیش‌نویس‌ها و ریمیکس‌های خودت</p>
+          <h1 className="text-[22px] font-extrabold text-white">پیش‌نویس‌ها</h1>
+          <p className="text-[12px] text-white/55">
+            ساخته‌ها و ریمیکس‌های اختصاصی <span dir="ltr">@{userHandle}</span>
+          </p>
         </div>
         <motion.button
           type="button"
@@ -223,10 +335,12 @@ export const DraftsView = memo(function DraftsView({
             <DraftCardRow
               key={draft.id}
               draft={draft}
+              userHandle={userHandle}
               index={i}
               springEnabled={springEnabled}
               onPlay={onPlayDraft}
               onTweak={onTweakDraft}
+              onPublish={onPublishDraft}
               onDeleteCommitted={onDeleteDraft}
             />
           ))}

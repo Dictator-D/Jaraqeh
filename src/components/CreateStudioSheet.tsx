@@ -1,38 +1,43 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { DraftItem, EngineId, GameConfig, GameItem } from '../types/app';
-import { EDITORIAL_PALETTES, PALETTES_BY_ENGINE, toPersianDigits } from '../data/initialData';
+import { EDITORIAL_PALETTES, toPersianDigits } from '../data/initialData';
 import {
-  autoFixConfig,
   createGameFromPrompt,
   type InteractionMode,
-  type SoundMood,
 } from '../services/promptMutator';
+import {
+  applyPreBuildAnswers,
+  preBuildQuestionService,
+  type PreBuildOption,
+  type PreBuildQuestion,
+  type PromptLanguage,
+} from '../services/preBuildQuestionService';
+import { generateAutoCover } from '../services/coverService';
 import { soundService } from '../services/soundService';
 import { useVisualViewportInset } from '../hooks/useVisualViewportInset';
 import { BoltIcon, CloseIcon, PlayIcon, SlidersIcon, TrashIcon } from './Icons';
 import { GamePosterArtwork } from './GamePosterArtwork';
 import { ErrorBoundary } from './ErrorBoundary';
+import { PreBuildQuestionFlow } from './PreBuildQuestionFlow';
+import { CircularBuildRing } from './DraftsView';
+import type { EditorSubmitPayload, EditorTarget } from './GameEditorView';
 
 interface CreateStudioSheetProps {
   open: boolean;
   springEnabled: boolean;
   drafts: DraftItem[];
+  userHandle: string;
+  initialTab?: StudioTab;
   onClose: () => void;
-  onCreateGame: (payload: {
-    title: string;
-    caption: string;
-    engineId: Exclude<EngineId, 'custom-html'>;
-    posterVariant: string;
-    category: GameItem['category'];
-    config: GameConfig;
-    saveAsDraftOnly?: boolean;
-  }) => void;
+  onQueueBuild: (payload: EditorSubmitPayload) => void;
+  onOpenEditorTarget: (target: EditorTarget) => void;
   onPlayDraft: (draft: DraftItem) => void;
+  onPublishDraft: (draft: DraftItem) => void;
   onDeleteDraft: (id: string) => void;
   onToast: (msg: string) => void;
 }
 
-type StudioTab = 'prompt' | 'templates' | 'drafts';
+export type StudioTab = 'prompt' | 'templates' | 'drafts';
 type TemplateCategory = 'همه' | 'آرکید' | 'پازل سرعتی' | 'لمسی و ASMR' | 'هنر تعاملی';
 
 interface StudioTemplate {
@@ -52,7 +57,7 @@ const QUICK_PROMPTS = [
   'حباب‌های نرم ASMR و آرامش‌بخش برای تمرکز',
   'برج کاغذی مینیمال با کمبوی سریع',
   'پرش پشت‌بوم با جاذبه کم و موانع بزرگ‌تر',
-  'Fast insane reflex challenge with dark theme',
+  'Fast reflex arcade game with dark violet theme',
 ];
 
 const STUDIO_TEMPLATES: StudioTemplate[] = [
@@ -169,7 +174,7 @@ const STUDIO_TEMPLATES: StudioTemplate[] = [
   {
     id: 'tpl-asmr-matcha',
     title: 'چیدن ماچا',
-    subtitle: 'برج آرام با نوت‌های پنتاتونیک',
+    subtitle: 'برج آرام با نوت‌های نرم',
     templateCategory: 'لمسی و ASMR',
     gameCategory: 'رفلکس',
     engineId: 'studio-stack',
@@ -233,33 +238,40 @@ const STUDIO_TEMPLATES: StudioTemplate[] = [
   },
 ];
 
-interface EditorState {
-  title: string;
-  caption: string;
-  engineId: Exclude<EngineId, 'custom-html'>;
-  posterVariant: string;
-  category: GameItem['category'];
-  config: GameConfig;
-  changes: string[];
-}
-
 export const CreateStudioSheet = memo(function CreateStudioSheet({
   open,
   springEnabled,
   drafts,
+  userHandle,
+  initialTab,
   onClose,
-  onCreateGame,
+  onQueueBuild,
+  onOpenEditorTarget,
   onPlayDraft,
+  onPublishDraft,
   onDeleteDraft,
   onToast,
 }: CreateStudioSheetProps) {
   const [hasMounted, setHasMounted] = useState(open);
-  const [tab, setTab] = useState<StudioTab>('prompt');
+  const [tab, setTab] = useState<StudioTab>(initialTab ?? 'prompt');
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('همه');
   const [prompt, setPrompt] = useState('');
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('swipe');
-  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [isPreparingQa, setIsPreparingQa] = useState(false);
+
+  // Two-step bilingual Pre-Build Q&A state (only for the first prompt)
+  const [qaOpen, setQaOpen] = useState(false);
+  const [qaLang, setQaLang] = useState<PromptLanguage>('fa');
+  const [qaQuestions, setQaQuestions] = useState<[PreBuildQuestion, PreBuildQuestion] | null>(null);
+  const [pendingSeed, setPendingSeed] = useState<ReturnType<typeof createGameFromPrompt> | null>(null);
+
   const keyboardInset = useVisualViewportInset(open);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (open && !hasMounted) {
@@ -283,94 +295,105 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
 
   if (!hasMounted) return null;
 
-  const handleGenerateFromPrompt = () => {
-    const generated = createGameFromPrompt(prompt, interactionMode);
-    soundService.playBonus();
-    setEditor({
-      title: generated.title,
-      caption: generated.caption,
-      engineId: generated.engineId,
-      posterVariant: generated.posterVariant,
-      category: generated.category,
-      config: generated.config,
-      changes: generated.changes,
+  const handleStartPromptBuild = async () => {
+    if (isPreparingQa) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      onToast('اول ایده بازیت رو کوتاه بنویس');
+      return;
+    }
+
+    setIsPreparingQa(true);
+    try {
+      const seed = createGameFromPrompt(trimmed, interactionMode);
+      const qa = await preBuildQuestionService.generateQuestions({
+        promptText: trimmed,
+        source: 'studio',
+        engineId: seed.engineId,
+      });
+      setPendingSeed(seed);
+      setQaLang(qa.language);
+      setQaQuestions(qa.questions);
+      setQaOpen(true);
+      soundService.playTick();
+    } finally {
+      setIsPreparingQa(false);
+    }
+  };
+
+  const handleCompleteQa = (answers: [PreBuildOption | null, PreBuildOption | null]) => {
+    if (!pendingSeed) return;
+    const merged = applyPreBuildAnswers(pendingSeed.config, answers);
+    const autoCover = generateAutoCover(
+      pendingSeed.title,
+      pendingSeed.category,
+      merged.config,
+      pendingSeed.engineId
+    );
+    const hint =
+      pendingSeed.engineId === 'spark-bounce'
+        ? 'بکش یا ضربه بزن'
+        : pendingSeed.engineId === 'flux-pop'
+          ? 'هم‌رنگ حلقه رو بترکون'
+          : 'ضربه بزن و امتیاز بگیر';
+
+    setQaOpen(false);
+    setPrompt('');
+    setPendingSeed(null);
+    setTab('drafts');
+
+    onQueueBuild({
+      isRemix: false,
+      title: pendingSeed.title,
+      caption:
+        merged.summaries.length > 0 ? merged.summaries.join(' · ') : pendingSeed.caption,
+      hint,
+      engineId: pendingSeed.engineId,
+      posterVariant: pendingSeed.posterVariant,
+      coverImage: autoCover,
+      category: pendingSeed.category,
+      config: merged.config,
+      buildPrompt: prompt.trim(),
+      firstPromptAsked: true,
     });
   };
 
   const handlePickTemplate = (tpl: StudioTemplate) => {
     soundService.playTick();
-    setEditor({
+    onOpenEditorTarget({
+      source: 'template',
+      id: tpl.id,
       title: tpl.title,
       caption: tpl.subtitle,
+      hint: 'ضربه بزن و امتیاز بگیر',
       engineId: tpl.engineId,
       posterVariant: tpl.posterVariant,
       category: tpl.gameCategory,
       config: { ...tpl.config, palette: { ...tpl.config.palette } },
-      changes: [`تمپلیت «${tpl.title}» آماده شخصی‌سازی است`],
+      firstPromptAsked: false,
     });
   };
 
-  const handleEditDraft = (draft: DraftItem) => {
-    if (draft.engineId === 'custom-html') return;
+  const handleOpenDraftEditor = (draft: DraftItem) => {
+    if (draft.engineId === 'custom-html' || draft.buildStatus === 'building') return;
     soundService.playTick();
-    setEditor({
+    onOpenEditorTarget({
+      source: 'draft',
+      id: draft.id,
       title: draft.title,
       caption: draft.caption,
+      hint: draft.hint,
       engineId: draft.engineId,
       posterVariant: draft.posterVariant,
+      coverImage: draft.coverImage,
       category: draft.category,
       config: { ...draft.config, palette: { ...draft.config.palette } },
-      changes: ['بارگذاری از پیش‌نویس'],
+      sourceGameId: draft.sourceGameId,
+      firstPromptAsked: draft.firstPromptAsked ?? true,
     });
-  };
-
-  const handleAutoFix = () => {
-    if (editor) {
-      const fixed = autoFixConfig(editor.config);
-      setEditor({ ...editor, config: fixed.config, changes: fixed.changes });
-      soundService.playToggle(true);
-      onToast('پارامترها خودکار بالانس شدند');
-    } else {
-      const generated = createGameFromPrompt(prompt, interactionMode);
-      const fixed = autoFixConfig(generated.config);
-      setEditor({
-        title: generated.title,
-        caption: generated.caption,
-        engineId: generated.engineId,
-        posterVariant: generated.posterVariant,
-        category: generated.category,
-        config: fixed.config,
-        changes: fixed.changes,
-      });
-      soundService.playToggle(true);
-      onToast('نسخه بالانس‌شده ساخته شد');
-    }
-  };
-
-  const handlePublish = (saveAsDraftOnly = false) => {
-    if (!editor) return;
-    onCreateGame({
-      title: editor.title.trim() || 'ساخته جدید جرقه',
-      caption: editor.caption.trim() || 'ساخته شده در استودیو جرقه',
-      engineId: editor.engineId,
-      posterVariant: editor.posterVariant,
-      category: editor.category,
-      config: editor.config,
-      saveAsDraftOnly,
-    });
-    soundService.playBonus();
-    setEditor(null);
-    setPrompt('');
-  };
-
-  const patchEditorConfig = (patch: Partial<GameConfig>) => {
-    setEditor((prev) =>
-      prev ? { ...prev, config: { ...prev.config, ...patch } } : prev
-    );
   };
 
   const sheetTransitionClass = springEnabled ? '' : 'sheet-instant';
-  const palettes = editor ? PALETTES_BY_ENGINE[editor.engineId] : [];
 
   return (
     <>
@@ -394,257 +417,61 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
             <div>
               <h2 className="text-[17px] font-extrabold text-white">استودیو جرقه</h2>
               <p className="text-[11px] text-white/50">
-                {editor ? 'شخصی‌سازی بدون کد' : 'ساخت فوری بازی با پرامپت یا تمپلیت'}
+                ساخت و مدیریت پیش‌نویس‌های <span dir="ltr">@{userHandle}</span>
               </p>
             </div>
             <button
               type="button"
-              onClick={() => {
-                if (editor) setEditor(null);
-                else onClose();
-              }}
-              aria-label={editor ? 'بازگشت' : 'بستن'}
+              onClick={onClose}
+              aria-label="بستن"
               className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer active:scale-90 transition-transform"
             >
               <CloseIcon size={17} />
             </button>
           </div>
 
-          {/* 3-Tab Studio Switcher (Hidden when editing No-Code tweaks) */}
-          {!editor && (
-            <div className="mb-3 flex gap-1 rounded-full bg-white/[0.06] p-1">
-              {(
-                [
-                  { id: 'prompt', label: 'با پرامپت' },
-                  { id: 'templates', label: 'تمپلیت‌ها' },
-                  { id: 'drafts', label: `پیش‌نویس (${toPersianDigits(editableDrafts.length)})` },
-                ] as const
-              ).map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      soundService.playTick();
-                      setTab(item.id);
-                    }}
-                    className={`h-9 flex-1 rounded-full text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      active ? 'bg-white text-[#09090B]' : 'text-white/65'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {/* 3-Tab Studio Switcher */}
+          <div className="mb-3 flex gap-1 rounded-full bg-white/[0.06] p-1">
+            {(
+              [
+                { id: 'prompt', label: 'با پرامپت' },
+                { id: 'templates', label: 'تمپلیت‌ها' },
+                { id: 'drafts', label: `پیش‌نویس (${toPersianDigits(editableDrafts.length)})` },
+              ] as const
+            ).map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    soundService.playTick();
+                    setTab(item.id);
+                  }}
+                  className={`h-9 flex-1 rounded-full text-[12px] font-bold transition-transform duration-150 active:scale-95 cursor-pointer whitespace-nowrap ${
+                    active ? 'bg-white text-[#09090B]' : 'text-white/65'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="no-scrollbar flex-1 overflow-y-auto px-4 pb-28 pt-1">
-          <ErrorBoundary fallbackTitle="خطا در استودیو ساخت">
-            {editor ? (
-              /* NO-CODE TWEAKS EDITOR */
+        {/* Scrollable Body (generous bottom clearance so chips never overlap FPS HUD) */}
+        <div className="no-scrollbar flex-1 overflow-y-auto px-4 pb-36 pt-1">
+          <ErrorBoundary fallbackTitle="خطا در استودیو ساخت" actionLabel="رفع خطا">
+            {tab === 'prompt' ? (
               <div className="flex flex-col gap-3.5">
-                <div className="glass-static flex items-center gap-3 rounded-[20px] p-2.5">
-                  <div className="h-14 w-12 shrink-0 overflow-hidden rounded-xl border border-white/10">
-                    <GamePosterArtwork variant={editor.posterVariant} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <input
-                      type="text"
-                      value={editor.title}
-                      onChange={(e) => setEditor({ ...editor, title: e.target.value })}
-                      placeholder="نام بازی"
-                      className="w-full bg-transparent text-[14px] font-extrabold text-white focus:outline-none"
-                    />
-                    <div className="mt-0.5 text-[11px] text-white/55">{editor.category}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAutoFix}
-                    className="shrink-0 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
-                  >
-                    اصلاح / Fix
-                  </button>
-                </div>
-
-                {/* Applied summary pills */}
-                {editor.changes.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {editor.changes.map((c, idx) => (
-                      <span
-                        key={idx}
-                        className="rounded-full border border-[#30D158]/25 bg-[#30D158]/10 px-2.5 py-1 text-[10.5px] font-semibold text-[#30D158]"
-                      >
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* Palettes */}
-                <div className="glass-static rounded-[20px] p-3">
-                  <div className="mb-2 text-[11.5px] font-bold text-white/70">پالت رنگی</div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {palettes.map((pal) => {
-                      const active = editor.config.paletteId === pal.id;
-                      return (
-                        <button
-                          key={pal.id}
-                          type="button"
-                          onClick={() => {
-                            soundService.playTick();
-                            patchEditorConfig({ paletteId: pal.id, palette: pal });
-                          }}
-                          className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 cursor-pointer ${
-                            active ? 'border-white bg-white/12' : 'border-white/10 bg-white/[0.03]'
-                          }`}
-                        >
-                          <span className="flex h-5 w-full overflow-hidden rounded-md">
-                            <span className="flex-1" style={{ backgroundColor: pal.bg }} />
-                            <span className="flex-1" style={{ backgroundColor: pal.primary }} />
-                            <span className="flex-1" style={{ backgroundColor: pal.surface }} />
-                          </span>
-                          <span className="max-w-full truncate text-[9.5px] font-semibold text-white/80">
-                            {pal.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Sliders: Speed, Difficulty, Object Size */}
-                <div className="glass-static flex flex-col gap-3 rounded-[20px] p-3.5">
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11.5px]">
-                      <span className="text-white/65">سرعت</span>
-                      <span className="font-bold text-white tabular-nums">
-                        {toPersianDigits(editor.config.speed.toFixed(2))}x
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={1.6}
-                      step={0.05}
-                      value={editor.config.speed}
-                      onChange={(e) => patchEditorConfig({ speed: Number(e.target.value) })}
-                      className="ios-slider"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11.5px]">
-                      <span className="text-white/65">سختی</span>
-                      <span className="font-bold text-white tabular-nums">
-                        {toPersianDigits(editor.config.difficulty.toFixed(2))}x
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={1.6}
-                      step={0.05}
-                      value={editor.config.difficulty}
-                      onChange={(e) => patchEditorConfig({ difficulty: Number(e.target.value) })}
-                      className="ios-slider"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11.5px]">
-                      <span className="text-white/65">اندازه آبجکت‌ها</span>
-                      <span className="font-bold text-white tabular-nums">
-                        {toPersianDigits(Math.round((editor.config.objectScale ?? 1) * 100))}٪
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.75}
-                      max={1.4}
-                      step={0.05}
-                      value={editor.config.objectScale ?? 1}
-                      onChange={(e) => patchEditorConfig({ objectScale: Number(e.target.value) })}
-                      className="ios-slider"
-                    />
-                  </div>
-                </div>
-
-                {/* Physics toggles + Sound Mood */}
-                <div className="glass-static flex flex-col gap-3 rounded-[20px] p-3.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { key: 'lowGravity', label: 'جاذبه سبک' },
-                        { key: 'doublePoints', label: 'امتیاز ۲ برابر' },
-                        { key: 'fastCombo', label: 'کمبو سریع' },
-                        { key: 'extraGrace', label: 'فرصت بیشتر' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = Boolean(editor.config[opt.key]);
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => {
-                            soundService.playToggle(!active);
-                            patchEditorConfig({ [opt.key]: !active });
-                          }}
-                          className={`rounded-xl border px-3 py-2 text-[11.5px] font-bold cursor-pointer ${
-                            active
-                              ? 'border-white/50 bg-white/14 text-white'
-                              : 'border-white/10 bg-white/[0.03] text-white/60'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 text-[11.5px] font-semibold text-white/65">حس صدا</div>
-                    <div className="flex gap-1.5">
-                      {(
-                        [
-                          { id: 'crisp', label: 'شفاف' },
-                          { id: 'chill', label: 'آرام / ASMR' },
-                          { id: 'arcade', label: 'آرکید' },
-                        ] as Array<{ id: SoundMood; label: string }>
-                      ).map((m) => {
-                        const active = (editor.config.soundMood ?? 'crisp') === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => {
-                              soundService.setMood(m.id);
-                              soundService.playTick();
-                              patchEditorConfig({ soundMood: m.id });
-                            }}
-                            className={`flex-1 rounded-full py-1.5 text-[11px] font-bold cursor-pointer ${
-                              active ? 'bg-white text-[#09090B]' : 'bg-white/[0.07] text-white/70'
-                            }`}
-                          >
-                            {m.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : tab === 'prompt' ? (
-              /* TAB 1: CREATE WITH PROMPT */
-              <div className="flex flex-col gap-3.5">
+                {/* Unified borderless prompt card (zero browser focus ring / zero nested box) */}
                 <div className="glass-static rounded-[22px] p-3.5">
                   <textarea
                     rows={3}
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                     placeholder="ایده‌ت رو به فارسی یا انگلیسی بنویس... (مثلاً: بازی حباب آرام با تم بنفش تیره و امتیاز دوبرابر)"
-                    className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/40 focus:outline-none"
+                    className="prompt-input-clean w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/40"
                   />
                   <div className="mt-2.5 flex items-center justify-between gap-2">
                     <div className="flex gap-1.5">
@@ -662,7 +489,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                             soundService.playTick();
                             setInteractionMode(mode.id);
                           }}
-                          className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold cursor-pointer ${
+                          className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold cursor-pointer active:scale-95 transition-transform ${
                             interactionMode === mode.id
                               ? 'bg-white text-[#09090B]'
                               : 'bg-white/[0.08] text-white/70'
@@ -672,19 +499,12 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                         </button>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleAutoFix}
-                      className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[11px] font-bold text-white/85 cursor-pointer active:scale-95 transition-transform"
-                    >
-                      اصلاح / Fix
-                    </button>
                   </div>
                 </div>
 
                 <div>
                   <div className="mb-2 text-[11.5px] font-bold text-white/55">ایده‌های سریع</div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1.5 pb-6">
                     {QUICK_PROMPTS.map((qp) => (
                       <button
                         key={qp}
@@ -704,12 +524,11 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                 <div className="glass-static flex items-center gap-2.5 rounded-[18px] p-3 text-[11.5px] text-white/60">
                   <BoltIcon size={16} className="shrink-0 text-white/80" />
                   <span>
-                    موتور هوشمند داخلی پرامپت تو را بدون نیاز به کدنویسی یا کلید API به یک بازی قابل‌اجرا تبدیل می‌کند.
+                    ابتدا ۲ سوال کوتاه متناسب با زبانت می‌پرسد و سپس بازی را در پیش‌نویس‌های خودت می‌سازد.
                   </span>
                 </div>
               </div>
             ) : tab === 'templates' ? (
-              /* TAB 2: READY TEMPLATES */
               <div className="flex flex-col gap-3">
                 <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
                   {(['همه', 'آرکید', 'پازل سرعتی', 'لمسی و ASMR', 'هنر تعاملی'] as const).map(
@@ -721,7 +540,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                           soundService.playTick();
                           setTemplateCat(cat);
                         }}
-                        className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-bold cursor-pointer ${
+                        className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-bold cursor-pointer active:scale-95 transition-transform ${
                           templateCat === cat
                             ? 'bg-white text-[#09090B]'
                             : 'bg-white/[0.07] text-white/65'
@@ -733,7 +552,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5 pb-6">
                   {filteredTemplates.map((tpl) => (
                     <button
                       key={tpl.id}
@@ -758,105 +577,135 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
                 </div>
               </div>
             ) : (
-              /* TAB 3: SAVED DRAFTS */
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-2.5 pb-6">
                 {editableDrafts.length === 0 ? (
                   <div className="glass-static rounded-[20px] p-7 text-center">
                     <div className="text-[13.5px] font-bold text-white">هنوز پیش‌نویسی ذخیره نشده</div>
                     <p className="mt-1 text-[11.5px] text-white/50">
-                      یک پرامپت بنویس یا تمپلیت انتخاب کن تا اینجا ذخیره شود.
+                      یک پرامپت بنویس یا تمپلیت انتخاب کن تا اینجا ساخته شود.
                     </p>
                   </div>
                 ) : (
-                  editableDrafts.map((draft) => (
-                    <div
-                      key={draft.id}
-                      className="glass-static flex items-center gap-3 rounded-[20px] p-2.5"
-                    >
-                      <div className="h-14 w-12 shrink-0 overflow-hidden rounded-xl border border-white/10">
-                        <GamePosterArtwork variant={draft.posterVariant} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-bold text-white">{draft.title}</div>
-                        <div className="mt-0.5 text-[10.5px] text-white/50">
-                          {draft.category} · سرعت {toPersianDigits(draft.config.speed.toFixed(1))}x
+                  editableDrafts.map((draft) => {
+                    const owner = draft.creatorHandle || userHandle;
+                    if (draft.buildStatus === 'building') {
+                      return (
+                        <div key={draft.id} className="build-card-shell">
+                          <div className="build-card-spinner" aria-hidden="true" />
+                          <div className="build-card-ambient" aria-hidden="true" />
+                          <div className="build-card-inner flex items-center gap-3 p-3">
+                            <CircularBuildRing progress={draft.buildProgress ?? 12} />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-bold text-[#93C5FD]">در حال ساخت</div>
+                              <div className="truncate text-[13.5px] font-extrabold text-white">
+                                {draft.title}
+                              </div>
+                              <div className="mt-0.5 truncate text-[11px] text-white/55">
+                                {draft.buildStageLabel || 'آماده‌سازی نسخه قابل بازی...'}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={draft.id}
+                        className="glass-static flex items-center gap-3 rounded-[20px] p-2.5"
+                      >
+                        <div className="h-16 w-12 shrink-0 overflow-hidden rounded-xl border border-white/10">
+                          <GamePosterArtwork variant={draft.posterVariant} coverImage={draft.coverImage} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-extrabold text-white">
+                            {draft.title}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-white/50">
+                            <span dir="ltr">@{owner}</span>
+                            <span>·</span>
+                            <span>{draft.category}</span>
+                          </div>
+                          {!draft.isPublished && (
+                            <button
+                              type="button"
+                              onClick={() => onPublishDraft(draft)}
+                              className="mt-1.5 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                            >
+                              انتشار در فید
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onPlayDraft(draft);
+                            }}
+                            aria-label={`اجرای ${draft.title}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#09090B] cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <PlayIcon size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDraftEditor(draft)}
+                            aria-label={`باز کردن ادیتور ${draft.title}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <SlidersIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteDraft(draft.id)}
+                            aria-label={`حذف ${draft.title}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FF375F]/15 text-[#FF375F] cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <TrashIcon size={14} />
+                          </button>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onPlayDraft(draft);
-                          }}
-                          aria-label={`اجرای ${draft.title}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#09090B] cursor-pointer"
-                        >
-                          <PlayIcon size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleEditDraft(draft)}
-                          aria-label={`ادامه ویرایش ${draft.title}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white cursor-pointer"
-                        >
-                          <SlidersIcon size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteDraft(draft.id)}
-                          aria-label={`حذف ${draft.title}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FF375F]/15 text-[#FF375F] cursor-pointer"
-                        >
-                          <TrashIcon size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}
           </ErrorBoundary>
         </div>
 
-        {/* Sticky Bottom CTA */}
-        {(editor || tab === 'prompt') && (
+        {/* Sticky Bottom CTA (Prompt tab only; Templates & Drafts navigate directly) */}
+        {tab === 'prompt' && (
           <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#101014] via-[#101014]/92 to-transparent px-4 pb-6 pt-8"
+            className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#101014] via-[#101014]/94 to-transparent px-4 pb-6 pt-8"
             style={{
-              transform: keyboardInset > 0 ? `translate3d(0, -${keyboardInset}px, 0)` : 'translate3d(0, 0, 0)',
+              transform:
+                keyboardInset > 0
+                  ? `translate3d(0, -${keyboardInset}px, 0)`
+                  : 'translate3d(0, 0, 0)',
               transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
-            {editor ? (
-              <div className="pointer-events-auto flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => handlePublish(true)}
-                  className="glass-static h-[46px] flex-1 rounded-full text-[13px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
-                >
-                  ذخیره پیش‌نویس
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePublish(false)}
-                  className="liquid-glass-bright h-[46px] flex-[1.5] rounded-full text-[13.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
-                >
-                  انتشار در فید
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleGenerateFromPrompt}
-                className="pointer-events-auto liquid-glass-bright h-[46px] w-full rounded-full text-[14px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
-              >
-                تولید نسخه قابل بازی
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isPreparingQa}
+              onClick={() => void handleStartPromptBuild()}
+              className="pointer-events-auto liquid-glass-bright h-[46px] w-full rounded-full text-[14px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-60 will-change-transform"
+            >
+              {isPreparingQa ? 'در حال آماده‌سازی...' : 'شروع ساخت'}
+            </button>
           </div>
         )}
       </div>
+
+      {/* Bilingual 2-Step Pre-Build Question Flow (first prompt only) */}
+      <PreBuildQuestionFlow
+        open={qaOpen}
+        language={qaLang}
+        questions={qaQuestions}
+        onCancel={() => setQaOpen(false)}
+        onComplete={handleCompleteQa}
+      />
     </>
   );
 });

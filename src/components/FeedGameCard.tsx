@@ -17,6 +17,7 @@ import {
   VolumeIcon,
 } from './Icons';
 import { hapticService } from '../services/hapticService';
+import { sanitizeAndFixConfig, validateAndDiagnoseGame } from '../services/errorDetector';
 import { AvatarArtwork } from './GamePosterArtwork';
 
 function normalizeDisplayTitle(title: string): string {
@@ -105,8 +106,10 @@ export const FeedGameCard = memo(function FeedGameCard({
   const [finalBest, setFinalBest] = useState(bestScore);
   const [hintDismissed, setHintDismissed] = useState(false);
   const [likeBurstKey, setLikeBurstKey] = useState(0);
+  const [detectedError, setDetectedError] = useState<string | null>(null);
+  const [recoverySeed, setRecoverySeed] = useState(0);
 
-  // Mount Canvas2D engine once per game id
+  // Mount Canvas2D engine once per game id (with real error detection)
   useEffect(() => {
     if (game.engineId === 'custom-html') return;
     const canvas = canvasRef.current;
@@ -126,47 +129,62 @@ export const FeedGameCard = memo(function FeedGameCard({
     setStatus('playing');
     setFinalScore(0);
     setFinalBest(bestScore);
+    setDetectedError(null);
 
-    const engine = createMiniGameEngine(
-      game.engineId,
-      canvas,
-      game.config,
-      bestScore,
-      (snapshot: GameHudSnapshot) => {
-        if (snapshot.score !== liveScoreRef.current) {
-          liveScoreRef.current = snapshot.score;
-          if (scoreElRef.current) {
-            scoreElRef.current.textContent = toPersianDigits(snapshot.score);
-          }
-        }
-        if (snapshot.best > liveBestRef.current) {
-          liveBestRef.current = snapshot.best;
-          if (bestElRef.current) {
-            bestElRef.current.textContent = toPersianDigits(snapshot.best);
-          }
-        }
-        if (snapshot.combo !== liveComboRef.current) {
-          liveComboRef.current = snapshot.combo;
-          if (comboBadgeRef.current) {
-            if (snapshot.combo > 1) {
-              comboBadgeRef.current.textContent = `x${toPersianDigits(snapshot.combo)}`;
-              comboBadgeRef.current.style.opacity = '1';
-            } else {
-              comboBadgeRef.current.style.opacity = '0';
+    const diag = validateAndDiagnoseGame(game.config, game.engineId);
+    const safeConfig =
+      diag.severity === 'error' ? sanitizeAndFixConfig(game.config, game.engineId).config : game.config;
+
+    let engine: TweakableMiniGameEngine;
+    try {
+      engine = createMiniGameEngine(
+        game.engineId,
+        canvas,
+        safeConfig,
+        bestScore,
+        (snapshot: GameHudSnapshot) => {
+          if (snapshot.score !== liveScoreRef.current) {
+            liveScoreRef.current = snapshot.score;
+            if (scoreElRef.current) {
+              scoreElRef.current.textContent = toPersianDigits(snapshot.score);
             }
           }
-        }
-        if (snapshot.status === 'gameover') {
-          engine.pause();
-          statusRef.current = 'gameover';
-          setFinalScore(snapshot.score);
-          setFinalBest(Math.max(liveBestRef.current, snapshot.best));
-          setStatus('gameover');
-          scoreCallbackRef.current(game.id, snapshot.score, true);
-        }
-      },
-      `feed-${game.id}`
-    );
+          if (snapshot.best > liveBestRef.current) {
+            liveBestRef.current = snapshot.best;
+            if (bestElRef.current) {
+              bestElRef.current.textContent = toPersianDigits(snapshot.best);
+            }
+          }
+          if (snapshot.combo !== liveComboRef.current) {
+            liveComboRef.current = snapshot.combo;
+            if (comboBadgeRef.current) {
+              if (snapshot.combo > 1) {
+                comboBadgeRef.current.textContent = `x${toPersianDigits(snapshot.combo)}`;
+                comboBadgeRef.current.style.opacity = '1';
+              } else {
+                comboBadgeRef.current.style.opacity = '0';
+              }
+            }
+          }
+          if (snapshot.status === 'gameover') {
+            engine.pause();
+            statusRef.current = 'gameover';
+            setFinalScore(snapshot.score);
+            setFinalBest(Math.max(liveBestRef.current, snapshot.best));
+            setStatus('gameover');
+            scoreCallbackRef.current(game.id, snapshot.score, true);
+          }
+        },
+        `feed-${game.id}`
+      );
+      if (diag.severity === 'error') {
+        setDetectedError(diag.issues[0] ?? 'تنظیمات بازی نامعتبر بود');
+      }
+    } catch (err) {
+      setDetectedError(err instanceof Error ? err.message : 'خطای اجرای موتور بازی');
+      return;
+    }
+
     engineRef.current = engine;
     if (engineControlRef) {
       engineControlRef.current = {
@@ -180,11 +198,17 @@ export const FeedGameCard = memo(function FeedGameCard({
     }
 
     const rect = stage.getBoundingClientRect();
-    engine.resize(rect.width || 390, rect.height || 520);
-    // Render the first static frame immediately, then defer active rAF loop by 160ms
-    // so engine startup and slide compositing never collide on the same frame.
-    engine.start();
-    engine.pause();
+    try {
+      engine.resize(rect.width || 390, rect.height || 520);
+      // Render the first static frame immediately, then defer active rAF loop by 160ms
+      // so engine startup and slide compositing never collide on the same frame.
+      engine.start();
+      engine.pause();
+    } catch (err) {
+      setDetectedError(err instanceof Error ? err.message : 'خطا در شروع بازی');
+      return;
+    }
+
     startDelayActiveRef.current = true;
     const startTimer = window.setTimeout(() => {
       startDelayActiveRef.current = false;
@@ -214,11 +238,15 @@ export const FeedGameCard = memo(function FeedGameCard({
         scoreCallbackRef.current(game.id, liveBestRef.current, false);
       }
     };
-  }, [game.id, game.engineId, engineControlRef]);
+  }, [game.id, game.engineId, engineControlRef, recoverySeed]);
 
   // Live config mutations (colors/speed/difficulty) without resetting game
   useEffect(() => {
-    engineRef.current?.updateConfig(game.config);
+    try {
+      engineRef.current?.updateConfig(game.config);
+    } catch (err) {
+      setDetectedError(err instanceof Error ? err.message : 'خطا در به‌روزرسانی تنظیمات');
+    }
   }, [game.config]);
 
   useEffect(() => {
@@ -316,6 +344,25 @@ export const FeedGameCard = memo(function FeedGameCard({
             className="block h-full w-full touch-none select-none cursor-pointer"
             data-testid="game-canvas"
           />
+        )}
+
+        {detectedError && (
+          <div className="micro-pop pointer-events-auto absolute inset-x-3 bottom-14 z-30 flex items-center justify-between gap-2.5 rounded-[18px] border border-[#FF375F]/40 bg-[#140a0e]/95 px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-extrabold text-[#FF6985]">خطای بازی شناسایی شد</div>
+              <div className="truncate text-[10.5px] text-white/80">{detectedError}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDetectedError(null);
+                setRecoverySeed((s) => s + 1);
+              }}
+              className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+            >
+              رفع خطا
+            </button>
+          </div>
         )}
 
         {/* Top Inside-Frame Obsidian Crystal HUD (zero backdrop-filter over active canvas) */}

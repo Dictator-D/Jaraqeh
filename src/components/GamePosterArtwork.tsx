@@ -3,10 +3,26 @@ import { EditorialAvatar } from './Icons';
 
 interface PosterProps {
   variant: string;
+  coverImage?: string;
   className?: string;
 }
 
-export const GamePosterArtwork = memo(function GamePosterArtwork({ variant, className = '' }: PosterProps) {
+export const GamePosterArtwork = memo(function GamePosterArtwork({
+  variant,
+  coverImage,
+  className = '',
+}: PosterProps) {
+  if (coverImage) {
+    return (
+      <img
+        src={coverImage}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        className={`h-full w-full object-cover ${className}`}
+      />
+    );
+  }
   switch (variant) {
     case 'spark-neon':
       return (
