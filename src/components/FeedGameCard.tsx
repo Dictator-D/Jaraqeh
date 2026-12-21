@@ -86,8 +86,13 @@ export function FeedGameCard({
   const initialBestRef = useRef(bestScore);
   const scoreCallbackRef = useRef(onScoreUpdate);
   scoreCallbackRef.current = onScoreUpdate;
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const statusRef = useRef<'playing' | 'gameover'>('playing');
+  const startDelayActiveRef = useRef(false);
 
   const [status, setStatus] = useState<'playing' | 'gameover'>('playing');
+  statusRef.current = status;
   const [finalScore, setFinalScore] = useState(0);
   const [finalBest, setFinalBest] = useState(bestScore);
   const [hintDismissed, setHintDismissed] = useState(false);
@@ -144,6 +149,8 @@ export function FeedGameCard({
           }
         }
         if (snapshot.status === 'gameover') {
+          engine.pause();
+          statusRef.current = 'gameover';
           setFinalScore(snapshot.score);
           setFinalBest(Math.max(liveBestRef.current, snapshot.best));
           setStatus('gameover');
@@ -156,10 +163,17 @@ export function FeedGameCard({
 
     const rect = stage.getBoundingClientRect();
     engine.resize(rect.width || 390, rect.height || 520);
+    // Render the first static frame immediately, then defer active rAF loop by 160ms
+    // so engine startup and slide compositing never collide on the same frame.
     engine.start();
-    if (isPaused) {
-      engine.pause();
-    }
+    engine.pause();
+    startDelayActiveRef.current = true;
+    const startTimer = window.setTimeout(() => {
+      startDelayActiveRef.current = false;
+      if (!isPausedRef.current && statusRef.current === 'playing') {
+        engine.resume();
+      }
+    }, 160);
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -172,6 +186,8 @@ export function FeedGameCard({
     ro.observe(stage);
 
     return () => {
+      window.clearTimeout(startTimer);
+      startDelayActiveRef.current = false;
       ro.disconnect();
       engine.destroy();
       engineRef.current = null;
@@ -187,9 +203,12 @@ export function FeedGameCard({
   }, [game.config]);
 
   useEffect(() => {
-    if (isPaused) engineRef.current?.pause();
-    else engineRef.current?.resume();
-  }, [isPaused]);
+    if (isPaused || status === 'gameover') {
+      engineRef.current?.pause();
+    } else if (!startDelayActiveRef.current) {
+      engineRef.current?.resume();
+    }
+  }, [isPaused, status]);
 
   useEffect(() => {
     setHintDismissed(false);
@@ -220,10 +239,14 @@ export function FeedGameCard({
 
   const handleRestart = () => {
     liveScoreRef.current = 0;
+    statusRef.current = 'playing';
     if (scoreElRef.current) scoreElRef.current.textContent = toPersianDigits(0);
     setStatus('playing');
     setFinalScore(0);
     engineRef.current?.restart();
+    if (!isPausedRef.current && !startDelayActiveRef.current) {
+      engineRef.current?.resume();
+    }
   };
 
   const effectiveBest = Math.max(bestScore, finalBest);
@@ -258,11 +281,11 @@ export function FeedGameCard({
           />
         )}
 
-        {/* Top Inside-Frame Liquid Glass HUD (ONLY 2 clean clusters, NO camera icon!) */}
+        {/* Top Inside-Frame Obsidian Crystal HUD (zero backdrop-filter over active canvas) */}
         {game.engineId !== 'custom-html' && (
           <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
             {/* Top-right (RTL start): Score + Best Trophy pill */}
-            <div className="liquid-glass-stage hud-glass flex h-[34px] items-center gap-2.5 rounded-full px-3 text-white">
+            <div className="hud-crystal flex h-[34px] items-center gap-2.5 rounded-full px-3 text-white">
               <span ref={scoreElRef} className="tabular-nums text-[15px] font-extrabold leading-none">
                 {toPersianDigits(0)}
               </span>
@@ -280,7 +303,7 @@ export function FeedGameCard({
 
             {/* Top-left (RTL end): Restart button + Live Players pill */}
             <div className="pointer-events-auto flex items-center gap-1.5">
-              <div className="liquid-glass-stage hud-glass flex h-[34px] items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold text-white/95 tabular-nums">
+              <div className="hud-crystal flex h-[34px] items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold text-white/95 tabular-nums">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#30D158]" aria-hidden="true" />
                 <span>{formatPersianCount(game.livePlayers)}</span>
               </div>
@@ -290,7 +313,7 @@ export function FeedGameCard({
                 transition={getSpring(SPRING_TACTILE_TAP, springEnabled)}
                 onClick={handleRestart}
                 aria-label="شروع دوباره"
-                className="liquid-glass-stage hud-glass flex h-[34px] w-[34px] items-center justify-center rounded-full text-white cursor-pointer"
+                className="hud-crystal flex h-[34px] w-[34px] items-center justify-center rounded-full text-white cursor-pointer"
               >
                 <RestartIcon size={16} />
               </motion.button>
@@ -308,7 +331,7 @@ export function FeedGameCard({
               transition={{ duration: 0.2 }}
               className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center"
             >
-              <span className="liquid-glass-stage hud-glass rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white/95">
+              <span className="hud-crystal rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white/95">
                 {game.hint}
               </span>
             </motion.div>

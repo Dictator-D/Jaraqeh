@@ -44,11 +44,20 @@ export const FpsHudOverlay = memo(function FpsHudOverlay({ visible }: { visible:
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute left-3 top-[102px] z-[90] flex justify-start"
+      className="pointer-events-none absolute z-[90] flex justify-end"
+      style={{
+        bottom: 'calc(env(safe-area-inset-bottom) + 78px)',
+        right: '12px',
+      }}
     >
       <div
         dir="ltr"
-        className="flex h-[24px] items-center gap-2 rounded-full border border-white/15 bg-black/85 px-2.5 text-[10px] font-bold tracking-tight text-white shadow-lg tabular-nums"
+        className="flex h-[24px] items-center gap-2 rounded-full border border-white/15 px-2.5 text-[10px] font-bold tracking-tight text-white shadow-lg tabular-nums"
+        style={{
+          backgroundColor: 'rgba(14, 14, 18, 0.92)',
+          backdropFilter: 'none',
+          WebkitBackdropFilter: 'none',
+        }}
       >
         <span ref={dotRef} className="h-1.5 w-1.5 rounded-full bg-[#30D158]" />
         <span ref={fpsValRef} className="text-[#30D158]">

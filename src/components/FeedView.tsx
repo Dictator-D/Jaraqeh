@@ -368,7 +368,7 @@ export function FeedView({
         style={{ transform: 'translate3d(0, 0, 0)' }}
       >
         <ErrorBoundary fallbackTitle="اجرای بازی متوقف شد" onRetry={onNextGame}>
-          <AnimatePresence mode="popLayout" custom={direction} initial={false}>
+          <AnimatePresence mode="sync" custom={direction} initial={false}>
             {activeGame && (
               <motion.div
                 key={activeGame.id}
@@ -386,6 +386,7 @@ export function FeedView({
                 }}
                 transition={getSpring(SPRING_FEED_DECK, springEnabled)}
                 className="absolute inset-0"
+                style={{ position: 'absolute', inset: 0 }}
               >
                 <FeedGameCard
                   game={activeGame}

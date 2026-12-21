@@ -37,6 +37,7 @@ const DraftCardRow = memo(function DraftCardRow({
 }: DraftCardRowProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const curtainRef = useRef<HTMLDivElement | null>(null);
   const trashBtnRef = useRef<HTMLButtonElement | null>(null);
   const [phase, setPhase] = useState<'idle' | 'burning' | 'collapsing'>('idle');
   const [trashMouth, setTrashMouth] = useState<{ x: number; y: number } | null>(null);
@@ -82,13 +83,10 @@ const DraftCardRow = memo(function DraftCardRow({
       className="relative"
       style={{ overflow: phase === 'collapsing' ? 'hidden' : 'visible' }}
     >
-      {/* Card body erased strictly Left-to-Right via clip-path */}
+      {/* Card body erased strictly Left-to-Right via GPU-composited scaleX curtain */}
       <div
         ref={bodyRef}
         className="glass-static contain-card flex items-center gap-3 rounded-[22px] p-2.5"
-        style={{
-          willChange: phase === 'burning' ? 'clip-path' : undefined,
-        }}
       >
         <button
           type="button"
@@ -147,12 +145,30 @@ const DraftCardRow = memo(function DraftCardRow({
         </div>
       </div>
 
+      {/* Pure-GPU solid #000000 eraser curtain sweeping Left-to-Right */}
+      <div
+        ref={curtainRef}
+        aria-hidden="true"
+        className="rounded-[22px]"
+        style={{
+          position: 'absolute',
+          inset: -1,
+          background: '#000000',
+          transformOrigin: 'left center',
+          transform: 'scaleX(0)',
+          willChange: 'transform',
+          pointerEvents: 'none',
+          zIndex: 15,
+        }}
+      />
+
       {/* Physical Left-to-Right Fire, Ash & Smoke Overlay */}
       {phase === 'burning' && (
         <IncinerationOverlay
           id={draft.id}
           cardRef={outerRef}
           cardBodyRef={bodyRef}
+          curtainRef={curtainRef}
           trashMouthOffset={trashMouth}
           onBurnComplete={handleBurnComplete}
         />
