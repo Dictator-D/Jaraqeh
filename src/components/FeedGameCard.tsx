@@ -441,7 +441,7 @@ export function FeedGameCard({
             whileTap={{ scale: 0.9 }}
             onClick={() => onOpenComments(game.id)}
             aria-label="نظرات"
-            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums cursor-pointer"
+            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums will-change-transform cursor-pointer"
           >
             <CommentIcon size={20} className="text-white/90" />
             <span>{toPersianDigits(game.commentsCount)}</span>
@@ -453,7 +453,7 @@ export function FeedGameCard({
             whileTap={{ scale: 0.9 }}
             onClick={() => onOpenTweak(game)}
             aria-label="تنظیم و ریمیکس زنده"
-            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums cursor-pointer"
+            className="flex items-center gap-1.5 py-1.5 text-[12px] font-semibold text-white/80 tabular-nums will-change-transform cursor-pointer"
           >
             <SlidersIcon size={19} className="text-white/90" />
             <span>{toPersianDigits(game.remixes)}</span>
@@ -465,7 +465,7 @@ export function FeedGameCard({
             whileTap={{ scale: 0.9 }}
             onClick={() => onOpenShare(game)}
             aria-label="اشتراک‌گذاری بازی"
-            className="flex items-center justify-center p-1.5 text-white/90 cursor-pointer"
+            className="flex items-center justify-center p-1.5 text-white/90 will-change-transform cursor-pointer"
           >
             <SharePlaneIcon size={20} />
           </motion.button>

@@ -175,17 +175,63 @@ body,
     position: relative;
     background: linear-gradient(
       165deg,
-      rgba(32, 32, 38, 0.90) 0%,
-      rgba(14, 14, 18, 0.95) 55%,
-      rgba(18, 18, 22, 0.97) 100%
+      rgba(28, 28, 34, 0.96) 0%,
+      rgba(13, 13, 17, 0.98) 55%,
+      rgba(17, 17, 21, 0.99) 100%
     );
-    backdrop-filter: blur(calc(var(--glass-blur) * 1.15)) saturate(var(--glass-sat));
-    -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.15)) saturate(var(--glass-sat));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border-top: 1px solid rgba(255, 255, 255, 0.22);
     border-inline: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow:
       inset 0 1px 0.5px rgba(255, 255, 255, 0.32),
-      0 -20px 60px rgba(0, 0, 0, 0.72);
+      0 -18px 48px rgba(0, 0, 0, 0.68);
+  }
+
+  /* Compositor-only Keep-Alive Sheet layers (translate3d + opacity, 60/120fps locked) */
+  .sheet-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background-color: rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms;
+    will-change: opacity;
+  }
+
+  .sheet-backdrop[data-sheet-open="true"] {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+  }
+
+  .sheet-panel {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 50;
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.98;
+    visibility: hidden;
+    pointer-events: none;
+    contain: layout style paint;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out, visibility 0s linear 280ms;
+    will-change: transform, opacity;
+  }
+
+  .sheet-panel[data-sheet-open="true"] {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out, visibility 0s linear 0s;
+  }
+
+  .sheet-instant {
+    transition-duration: 0.08s !important;
   }
 
   /* Smart zero-lag smoked obsidian glass for cards sitting on solid #000000 (ZERO backdrop-filter fill-rate waste) */
