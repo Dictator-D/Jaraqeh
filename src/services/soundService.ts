@@ -27,11 +27,20 @@ class SoundService {
   private enabled = true;
   private volume = 0.72;
   private hapticsEnabled = true;
+  private mood: 'crisp' | 'chill' | 'arcade' = 'crisp';
   private busUnsubscribers: Array<() => void> = [];
   private unlockBound = false;
 
   constructor() {
     this.bindEventBus();
+  }
+
+  public setMood(mood: 'crisp' | 'chill' | 'arcade'): void {
+    this.mood = mood;
+  }
+
+  public getMood(): 'crisp' | 'chill' | 'arcade' {
+    return this.mood;
   }
 
   private bindEventBus(): void {
@@ -190,12 +199,16 @@ class SoundService {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+    const moodFreqMult = this.mood === 'chill' ? 0.84 : this.mood === 'arcade' ? 1.12 : 1;
+    const resolvedType: OscillatorType =
+      this.mood === 'chill' ? 'sine' : this.mood === 'arcade' && type === 'triangle' ? 'square' : type;
+    osc.type = resolvedType;
+    osc.frequency.setValueAtTime(freq * moodFreqMult, now);
     if (slideTo) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo * moodFreqMult), now + duration);
     }
-    const peak = Math.max(0.001, gainLevel);
+    const moodGainMult = this.mood === 'chill' ? 0.78 : this.mood === 'arcade' ? 0.95 : 1;
+    const peak = Math.max(0.001, gainLevel * moodGainMult);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peak, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);

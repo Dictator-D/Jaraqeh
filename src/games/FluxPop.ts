@@ -142,7 +142,8 @@ export class FluxPopEngine implements TweakableMiniGameEngine {
   }
 
   private spawnOrb(colorIndex?: number): FluxOrb {
-    const r = 24 + Math.random() * 11;
+    const objScale = Math.max(0.75, Math.min(1.4, this.config.objectScale ?? 1));
+    const r = (24 + Math.random() * 11) * objScale;
     const pad = r + 14;
     const x = pad + Math.random() * Math.max(40, this.width - pad * 2);
     const y = 112 + r + Math.random() * Math.max(40, this.height - 170 - r * 2);
@@ -367,6 +368,15 @@ export class FluxPopEngine implements TweakableMiniGameEngine {
   }
 
   public updateConfig(config: GameConfig): void {
+    const prevScale = Math.max(0.75, Math.min(1.4, this.config.objectScale ?? 1));
+    const nextScale = Math.max(0.75, Math.min(1.4, config.objectScale ?? 1));
+    if (Math.abs(nextScale - prevScale) > 0.01) {
+      const ratio = nextScale / prevScale;
+      for (let i = 0; i < this.orbs.length; i++) {
+        this.orbs[i].r = Math.max(16, Math.min(48, this.orbs[i].r * ratio));
+      }
+    }
+    if (config.soundMood) soundService.setMood(config.soundMood);
     this.config = config;
     this.bgDirty = true;
     this.rebuildBgCache();

@@ -270,6 +270,7 @@ export class StudioStackEngine implements TweakableMiniGameEngine {
 
   public updateConfig(config: GameConfig): void {
     this.config = config;
+    if (config.soundMood) soundService.setMood(config.soundMood);
     this.syncPaletteCycle();
     for (let i = 0; i < this.blocks.length; i++) {
       this.blocks[i].color = this.paletteCycle[i % this.paletteCycle.length];

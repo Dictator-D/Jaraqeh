@@ -265,6 +265,7 @@ export class PocketGridEngine implements TweakableMiniGameEngine {
   }
 
   public updateConfig(config: GameConfig): void {
+    if (config.soundMood) soundService.setMood(config.soundMood);
     const sizeChanged = (config.gridSize ?? 4) !== this.gridSize;
     this.config = config;
     if (sizeChanged) {

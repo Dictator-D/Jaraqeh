@@ -240,7 +240,9 @@ export class SparkBounceEngine implements TweakableMiniGameEngine {
     this.combo = 1;
     this.level = 1;
     this.lives = this.config.extraGrace ? 4 : 3;
-    this.paddleW = Math.min(116, Math.max(82, this.width * 0.27));
+    const objScale = Math.max(0.75, Math.min(1.4, this.config.objectScale ?? 1));
+    this.paddleW = Math.min(150, Math.max(66, this.width * 0.27 * objScale));
+    this.ballR = Math.max(6.5, Math.min(13, 8.5 * (0.65 + objScale * 0.35)));
     this.paddleY = Math.round(this.height * 0.84);
     this.paddleX = this.width * 0.5;
     this.targetPaddleX = this.width * 0.5;
@@ -343,6 +345,12 @@ export class SparkBounceEngine implements TweakableMiniGameEngine {
 
   public updateConfig(config: GameConfig): void {
     this.config = config;
+    const objScale = Math.max(0.75, Math.min(1.4, config.objectScale ?? 1));
+    this.paddleW = Math.min(150, Math.max(66, this.width * 0.27 * objScale));
+    this.ballR = Math.max(6.5, Math.min(13, 8.5 * (0.65 + objScale * 0.35)));
+    this.paddleX = computePaddleX(this.paddleX, this.paddleW, this.width, 10);
+    this.targetPaddleX = computePaddleX(this.targetPaddleX, this.paddleW, this.width, 10);
+    if (config.soundMood) soundService.setMood(config.soundMood);
     this.bgDirty = true;
     this.rebuildBgCache();
     if (this.paused) this.render();

@@ -43,6 +43,9 @@ export interface GameConfig {
   extraGrace?: boolean;
   fastCombo?: boolean;
   lowGravity?: boolean;
+  objectScale?: number; // 0.75 to 1.4
+  soundMood?: 'crisp' | 'chill' | 'arcade';
+  interactionMode?: 'tap' | 'swipe' | 'reflex';
 }
 
 export interface CreatorProfile {

@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { GameConfig, GameItem, TweakableMiniGameEngine } from '../types/app';
-import { PALETTES_BY_ENGINE, toPersianDigits } from '../data/initialData';
+import { copyTextSafe, PALETTES_BY_ENGINE, toPersianDigits } from '../data/initialData';
 import { createMiniGameEngine } from '../games/registry';
-import { SPRING_IOS_SHEET, getSpring } from '../constants/motion';
+import {
+  encodeRemixShareUrl,
+  parseRemixPrompt,
+  type SoundMood,
+} from '../services/promptMutator';
 import { soundService } from '../services/soundService';
-import { CloseIcon } from './Icons';
+import { CloseIcon, LinkIcon, RestartIcon } from './Icons';
 import { ErrorBoundary } from './ErrorBoundary';
 
 interface TweakRemixSheetProps {
@@ -14,11 +17,31 @@ interface TweakRemixSheetProps {
   springEnabled: boolean;
   onClose: () => void;
   onSaveRemix: (baseGame: GameItem, title: string, config: GameConfig) => void;
+  onToast: (message: string) => void;
 }
 
-export function TweakRemixSheet({ open, game, springEnabled, onClose, onSaveRemix }: TweakRemixSheetProps) {
+const REMIX_QUICK_PROMPTS = [
+  'سرعت ۲ برابر شه',
+  'جاذبه کم شه',
+  'سخت‌تر و دیوانه‌وار شه',
+  'تمش بنفش تیره شه',
+  'آروم و ریلکس شه',
+  'موانع بزرگ‌تر شن',
+];
+
+export const TweakRemixSheet = memo(function TweakRemixSheet({
+  open,
+  game,
+  springEnabled,
+  onClose,
+  onSaveRemix,
+  onToast,
+}: TweakRemixSheetProps) {
   const [title, setTitle] = useState('');
   const [config, setConfig] = useState<GameConfig | null>(null);
+  const [mode, setMode] = useState<'sliders' | 'prompt'>('sliders');
+  const [prompt, setPrompt] = useState('');
+  const [appliedChanges, setAppliedChanges] = useState<string[]>([]);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TweakableMiniGameEngine | null>(null);
@@ -27,6 +50,8 @@ export function TweakRemixSheet({ open, game, springEnabled, onClose, onSaveRemi
     if (open && game) {
       setTitle(`${game.title} (ریمیکس)`);
       setConfig({ ...game.config, palette: { ...game.config.palette } });
+      setAppliedChanges([]);
+      setPrompt('');
     }
   }, [open, game]);
 
@@ -75,22 +100,54 @@ export function TweakRemixSheet({ open, game, springEnabled, onClose, onSaveRemi
     setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
+  const handleApplyPrompt = (rawText?: string) => {
+    if (!game || !config) return;
+    const text = (rawText ?? prompt).trim();
+    if (!text) return;
+    const result = parseRemixPrompt(text, config, game.engineId);
+    setConfig(result.config);
+    if (result.matchedAny) {
+      setAppliedChanges(result.changes);
+      soundService.playBonus();
+      onToast(`${toPersianDigits(result.changes.length)} تغییر روی بازی اعمال شد!`);
+    } else {
+      setAppliedChanges(['دستور خاصی پیدا نشد؛ مثلاً بنویس «سرعت ۲ برابر شه» یا «تمش بنفش تیره شه»']);
+      soundService.playTap();
+    }
+  };
+
+  const handleResetOriginal = () => {
+    if (!game) return;
+    setConfig({ ...game.config, palette: { ...game.config.palette } });
+    setAppliedChanges(['به تنظیمات اصلی بازگردانی شد']);
+    setPrompt('');
+    soundService.playToggle(false);
+    onToast('تنظیمات به حالت اصلی برگشت');
+  };
+
+  const handleShareRemixLink = async () => {
+    if (!game || !config) return;
+    const url = encodeRemixShareUrl(game.id, title.trim() || `${game.title} ریمیکس`, config);
+    await copyTextSafe(url);
+    soundService.playCopy();
+    onToast('لینک ریمیکس کپی شد!');
+  };
+
   const palettes = game ? PALETTES_BY_ENGINE[game.engineId] : [];
+  const sheetTransitionClass = springEnabled ? '' : 'sheet-instant';
 
   return (
-    <AnimatePresence>
+    <div
+      role="dialog"
+      aria-label="تنظیم و ریمیکس زنده"
+      aria-hidden={!open}
+      data-sheet-open={open && game && config ? 'true' : 'false'}
+      className={`sheet-panel ${sheetTransitionClass} inset-0 flex h-full flex-col bg-black`}
+    >
       {open && game && config && (
-        <motion.div
-          role="dialog"
-          aria-label="تنظیم و ریمیکس زنده"
-          initial={{ y: '100%' }}
-          animate={{ y: 0 }}
-          exit={{ y: '100%' }}
-          transition={getSpring(SPRING_IOS_SHEET, springEnabled)}
-          className="absolute inset-0 z-50 flex flex-col bg-black"
-        >
-          {/* Top 46%: Live playable game preview */}
-          <div ref={stageRef} className="relative h-[46%] shrink-0 overflow-hidden bg-[#18181B]">
+        <>
+          {/* Top 42%: Live playable game preview */}
+          <div ref={stageRef} className="relative h-[42%] shrink-0 overflow-hidden bg-[#141418]">
             <ErrorBoundary fallbackTitle="خطا در پیش‌نمایش زنده" onRetry={onClose}>
               <canvas
                 ref={canvasRef}
@@ -114,150 +171,309 @@ export function TweakRemixSheet({ open, game, springEnabled, onClose, onSaveRemi
               />
             </ErrorBoundary>
             <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between">
-              <span className="liquid-glass-stage rounded-full px-3 py-1 text-[11px] font-bold text-white">
+              <span className="hud-crystal rounded-full px-3 py-1 text-[11px] font-bold text-white">
                 پیش‌نمایش زنده
               </span>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="بستن"
-                className="pointer-events-auto liquid-glass-stage flex h-8 w-8 items-center justify-center rounded-full text-white cursor-pointer"
-              >
-                <CloseIcon size={16} />
-              </button>
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleResetOriginal}
+                  aria-label="بازگردانی به حالت اصلی"
+                  title="بازگردانی به اصلی"
+                  className="hud-crystal flex h-8 w-8 items-center justify-center rounded-full text-white cursor-pointer"
+                >
+                  <RestartIcon size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="بستن"
+                  className="hud-crystal flex h-8 w-8 items-center justify-center rounded-full text-white cursor-pointer"
+                >
+                  <CloseIcon size={16} />
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Bottom 54%: Liquid Glass controls */}
+          {/* Bottom 58%: Dual-Mode Controls (Sliders + Prompt) */}
           <div className="liquid-glass-sheet no-scrollbar flex flex-1 flex-col overflow-y-auto rounded-t-[30px] px-4 pb-6 pt-3">
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25" />
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-white/20" />
 
-            <div className="mb-3">
-              <label className="mb-1 block text-[11.5px] font-semibold text-white/60">نام ریمیکس</label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="h-10 w-full rounded-2xl bg-white/10 px-3.5 text-[13px] font-bold text-white focus:outline-none"
-              />
+            {/* Mode Switcher */}
+            <div className="mb-3 flex gap-1 rounded-full bg-white/[0.06] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  soundService.playTick();
+                  setMode('sliders');
+                }}
+                className={`h-8 flex-1 rounded-full text-[12px] font-bold cursor-pointer ${
+                  mode === 'sliders' ? 'bg-white text-[#09090B]' : 'text-white/65'
+                }`}
+              >
+                اسلایدرها
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundService.playTick();
+                  setMode('prompt');
+                }}
+                className={`h-8 flex-1 rounded-full text-[12px] font-bold cursor-pointer ${
+                  mode === 'prompt' ? 'bg-white text-[#09090B]' : 'text-white/65'
+                }`}
+              >
+                ریمیکس با پرامپت
+              </button>
             </div>
 
-            {/* Editorial Palettes */}
-            <div className="mb-3">
-              <div className="mb-1.5 text-[11.5px] font-semibold text-white/60">پالت رنگی</div>
-              <div className="grid grid-cols-4 gap-2">
-                {palettes.map((pal) => {
-                  const selected = config.paletteId === pal.id;
-                  return (
+            {mode === 'prompt' ? (
+              <div className="flex flex-col gap-3">
+                <div className="glass-static rounded-[20px] p-3">
+                  <textarea
+                    rows={2}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="به فارسی یا انگلیسی بنویس... (مثلاً: سرعت ۲ برابر شه و تمش بنفش تیره شه)"
+                    className="w-full resize-none bg-transparent text-[13px] text-white placeholder:text-white/40 focus:outline-none"
+                  />
+                  <div className="mt-2 flex items-center justify-between gap-2">
                     <button
-                      key={pal.id}
+                      type="button"
+                      onClick={handleResetOriginal}
+                      className="rounded-full bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold text-white/75 cursor-pointer"
+                    >
+                      بازگردانی به اصلی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPrompt()}
+                      className="liquid-glass-bright rounded-full px-4 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                    >
+                      اعمال آنی
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Prompt Chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  {REMIX_QUICK_PROMPTS.map((qp) => (
+                    <button
+                      key={qp}
                       type="button"
                       onClick={() => {
-                        soundService.playTick();
-                        patchConfig({ paletteId: pal.id, palette: pal });
+                        setPrompt(qp);
+                        handleApplyPrompt(qp);
                       }}
-                      className={`flex flex-col items-center gap-1 rounded-2xl border p-1.5 transition-all cursor-pointer ${
-                        selected ? 'border-white bg-white/14' : 'border-white/10 bg-white/[0.04]'
+                      className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-white/80 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      {qp}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Applied changes summary */}
+                {appliedChanges.length > 0 && (
+                  <div className="glass-static rounded-[18px] p-3">
+                    <div className="mb-1.5 text-[10.5px] font-bold text-white/55">
+                      خلاصه تغییرات اعمال‌شده
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {appliedChanges.map((ch, i) => (
+                        <span
+                          key={i}
+                          className="rounded-full border border-[#30D158]/25 bg-[#30D158]/10 px-2.5 py-1 text-[10.5px] font-semibold text-[#30D158]"
+                        >
+                          {ch}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Existing Sliders + V4.0 Object Size & Sound Mood */
+              <div className="flex flex-col gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-white/60">
+                    نام ریمیکس
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="h-9 w-full rounded-2xl bg-white/10 px-3.5 text-[13px] font-bold text-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11.5px] font-semibold text-white/60">پالت رنگی</div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {palettes.map((pal) => {
+                      const selected = config.paletteId === pal.id;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => {
+                            soundService.playTick();
+                            patchConfig({ paletteId: pal.id, palette: pal });
+                          }}
+                          className={`flex flex-col items-center gap-1 rounded-2xl border p-1.5 cursor-pointer ${
+                            selected ? 'border-white bg-white/14' : 'border-white/10 bg-white/[0.04]'
+                          }`}
+                        >
+                          <span className="flex h-5 w-full overflow-hidden rounded-lg">
+                            <span className="flex-1" style={{ backgroundColor: pal.bg }} />
+                            <span className="flex-1" style={{ backgroundColor: pal.primary }} />
+                            <span className="flex-1" style={{ backgroundColor: pal.surface }} />
+                          </span>
+                          <span className="truncate max-w-full text-[9.5px] font-semibold text-white/85">
+                            {pal.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[11.5px]">
+                    <span className="font-semibold text-white/60">تغییر طیف رنگ</span>
+                    <span dir="ltr" className="text-white/80 tabular-nums">{config.hueShift}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    value={config.hueShift}
+                    onChange={(e) => patchConfig({ hueShift: Number(e.target.value) })}
+                    className="ios-slider"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span className="text-white/60">سرعت</span>
+                      <span className="text-white/85 tabular-nums">{toPersianDigits(config.speed.toFixed(1))}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={config.speed}
+                      onChange={(e) => patchConfig({ speed: Number(e.target.value) })}
+                      className="ios-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span className="text-white/60">سختی</span>
+                      <span className="text-white/85 tabular-nums">{toPersianDigits(config.difficulty.toFixed(1))}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={config.difficulty}
+                      onChange={(e) => patchConfig({ difficulty: Number(e.target.value) })}
+                      className="ios-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span className="text-white/60">حساسیت</span>
+                      <span className="text-white/85 tabular-nums">{toPersianDigits(config.sensitivity.toFixed(1))}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={config.sensitivity}
+                      onChange={(e) => patchConfig({ sensitivity: Number(e.target.value) })}
+                      className="ios-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span className="text-white/60">اندازه</span>
+                      <span className="text-white/85 tabular-nums">
+                        {toPersianDigits(Math.round((config.objectScale ?? 1) * 100))}٪
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.4}
+                      step={0.05}
+                      value={config.objectScale ?? 1}
+                      onChange={(e) => patchConfig({ objectScale: Number(e.target.value) })}
+                      className="ios-slider"
+                    />
+                  </div>
+                </div>
+
+                {/* Sound Mood */}
+                <div className="flex gap-1.5 pt-1">
+                  {(
+                    [
+                      { id: 'crisp', label: 'صدای شفاف' },
+                      { id: 'chill', label: 'آرام / ASMR' },
+                      { id: 'arcade', label: 'آرکید' },
+                    ] as Array<{ id: SoundMood; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        soundService.setMood(m.id);
+                        soundService.playTick();
+                        patchConfig({ soundMood: m.id });
+                      }}
+                      className={`flex-1 rounded-full py-1.5 text-[10.5px] font-bold cursor-pointer ${
+                        (config.soundMood ?? 'crisp') === m.id
+                          ? 'bg-white text-[#09090B]'
+                          : 'bg-white/[0.07] text-white/65'
                       }`}
                     >
-                      <span className="flex h-6 w-full overflow-hidden rounded-lg">
-                        <span className="flex-1" style={{ backgroundColor: pal.bg }} />
-                        <span className="flex-1" style={{ backgroundColor: pal.primary }} />
-                        <span className="flex-1" style={{ backgroundColor: pal.surface }} />
-                      </span>
-                      <span className="truncate max-w-full text-[10px] font-semibold text-white/85">
-                        {pal.label}
-                      </span>
+                      {m.label}
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Hue slider */}
-            <div className="mb-3">
-              <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                <span className="font-semibold text-white/60">تغییر طیف رنگ</span>
-                <span dir="ltr" className="text-white/80 tabular-nums">{config.hueShift}°</span>
-              </div>
-              <input
-                type="range"
-                min={-45}
-                max={45}
-                step={1}
-                value={config.hueShift}
-                onChange={(e) => patchConfig({ hueShift: Number(e.target.value) })}
-                className="ios-slider"
-              />
-            </div>
-
-            {/* Physics sliders */}
-            <div className="grid grid-cols-1 gap-2.5">
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                  <span className="font-semibold text-white/60">سرعت بازی</span>
-                  <span className="text-white/85 tabular-nums">{toPersianDigits(config.speed.toFixed(1))}x</span>
+                  ))}
                 </div>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={1.6}
-                  step={0.05}
-                  value={config.speed}
-                  onChange={(e) => patchConfig({ speed: Number(e.target.value) })}
-                  className="ios-slider"
-                />
               </div>
+            )}
 
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                  <span className="font-semibold text-white/60">سختی</span>
-                  <span className="text-white/85 tabular-nums">{toPersianDigits(config.difficulty.toFixed(1))}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={1.6}
-                  step={0.05}
-                  value={config.difficulty}
-                  onChange={(e) => patchConfig({ difficulty: Number(e.target.value) })}
-                  className="ios-slider"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                  <span className="font-semibold text-white/60">حساسیت کنترل</span>
-                  <span className="text-white/85 tabular-nums">{toPersianDigits(config.sensitivity.toFixed(1))}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={1.6}
-                  step={0.05}
-                  value={config.sensitivity}
-                  onChange={(e) => patchConfig({ sensitivity: Number(e.target.value) })}
-                  className="ios-slider"
-                />
-              </div>
-            </div>
-
-            <div className="mt-auto pt-4">
-              <motion.button
+            {/* Bottom Actions: Share Remix Link + Save & Publish */}
+            <div className="mt-auto flex gap-2 pt-4">
+              <button
                 type="button"
-                whileTap={{ scale: 0.96 }}
+                onClick={() => void handleShareRemixLink()}
+                aria-label="اشتراک‌گذاری لینک ریمیکس"
+                className="glass-static flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-[12px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
+              >
+                <LinkIcon size={16} />
+                لینک
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   onSaveRemix(game, title.trim() || `${game.title} ریمیکس`, config);
                   soundService.playBonus();
                 }}
-                className="liquid-glass-bright h-[46px] w-full rounded-full text-[13.5px] font-bold text-[#09090B] cursor-pointer"
+                className="liquid-glass-bright h-[46px] flex-1 rounded-full text-[13.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
               >
                 ذخیره و انتشار در فید
-              </motion.button>
+              </button>
             </div>
           </div>
-        </motion.div>
+        </>
       )}
-    </AnimatePresence>
+    </div>
   );
-}
+});

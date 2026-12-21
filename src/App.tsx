@@ -23,6 +23,7 @@ import { frameScheduler } from './services/frameScheduler';
 import { perfMonitor } from './services/perfMonitor';
 import { eventBus } from './services/eventBus';
 import { appStore } from './services/appStore';
+import { decodeRemixFromUrl } from './services/promptMutator';
 import { SPRING_IOS_SHEET, getSpring } from './constants/motion';
 import { FeedView } from './components/FeedView';
 import { ExploreView } from './components/ExploreView';
@@ -253,6 +254,31 @@ export default function App() {
     eventBus.emit('toast', { message });
   }, []);
 
+  // Load shared remix link (#remix=...) on boot if present
+  const remixBootedRef = useRef(false);
+  useEffect(() => {
+    if (remixBootedRef.current) return;
+    remixBootedRef.current = true;
+    const shared = decodeRemixFromUrl();
+    if (!shared) return;
+    const base = games.find((g) => g.id === shared.gameId) ?? games[0];
+    if (!base) return;
+    const sharedGame: GameItem = {
+      ...base,
+      id: `shared-${Date.now()}`,
+      title: shared.title,
+      caption: 'ریمیکس اشتراکی بارگذاری‌شده از لینک',
+      config: shared.config,
+      isRemix: true,
+      createdAt: Date.now(),
+    };
+    setGames((prev) => [sharedGame, ...prev]);
+    setPlaylistFilter('all');
+    setCurrentIndex(0);
+    setActiveTab('feed');
+    showToast(`ریمیکس «${shared.title}» بارگذاری شد!`);
+  }, [games, showToast]);
+
   // Build ordered feed games based on sort & drawer filter
   const feedGames = useMemo(() => {
     let list = [...games];
@@ -481,25 +507,50 @@ export default function App() {
     (payload: {
       title: string;
       caption: string;
-      engineId: EngineId;
+      engineId: Exclude<EngineId, 'custom-html'>;
       posterVariant: string;
       category: GameItem['category'];
       config: GameConfig;
-      customHtml?: string;
+      saveAsDraftOnly?: boolean;
     }) => {
-      const id = `created-${Date.now()}`;
+      const stamp = Date.now();
+      const hint =
+        payload.engineId === 'spark-bounce'
+          ? 'بکش یا ضربه بزن'
+          : payload.engineId === 'flux-pop'
+            ? 'هم‌رنگ حلقه رو بترکون'
+            : 'ضربه بزن و امتیاز بگیر';
+
+      const newDraft: DraftItem = {
+        id: `draft-${stamp}`,
+        title: payload.title,
+        engineId: payload.engineId,
+        posterVariant: payload.posterVariant,
+        category: payload.category,
+        caption: payload.caption,
+        hint,
+        config: payload.config,
+        updatedAt: stamp,
+        isPublished: !payload.saveAsDraftOnly,
+      };
+      setDrafts((prev) => {
+        const next = [newDraft, ...prev];
+        storageService.setDrafts(next);
+        return next;
+      });
+
+      if (payload.saveAsDraftOnly) {
+        showToast('در پیش‌نویس‌ها ذخیره شد!');
+        return;
+      }
+
       const newGame: GameItem = {
-        id,
+        id: `created-${stamp}`,
         engineId: payload.engineId,
         posterVariant: payload.posterVariant,
         title: payload.title,
         caption: payload.caption,
-        hint:
-          payload.engineId === 'spark-bounce'
-            ? 'بکش یا ضربه بزن'
-            : payload.engineId === 'flux-pop'
-              ? 'هم‌رنگ حلقه رو بترکون'
-              : 'ضربه بزن و امتیاز بگیر',
+        hint,
         category: payload.category,
         creatorHandle: user.handle,
         creatorName: user.displayName,
@@ -512,30 +563,11 @@ export default function App() {
         challengeCode: `JRQ-${Math.floor(100 + Math.random() * 899)}`,
         config: payload.config,
         isUserCreated: true,
-        customHtml: payload.customHtml,
-        createdAt: Date.now(),
-      };
-      const newDraft: DraftItem = {
-        id: `draft-${Date.now()}`,
-        title: payload.title,
-        engineId: payload.engineId,
-        posterVariant: payload.posterVariant,
-        category: payload.category,
-        caption: payload.caption,
-        hint: newGame.hint,
-        config: payload.config,
-        updatedAt: Date.now(),
-        isPublished: true,
-        customHtml: payload.customHtml,
+        createdAt: stamp,
       };
       setGames((prev) => {
         const next = [newGame, ...prev];
         storageService.setCustomGames(next.filter((g) => g.isUserCreated));
-        return next;
-      });
-      setDrafts((prev) => {
-        const next = [newDraft, ...prev];
-        storageService.setDrafts(next);
         return next;
       });
       setActiveSheet(null);
@@ -974,16 +1006,21 @@ export default function App() {
             springEnabled={springEnabled}
             onClose={handleCloseSheet}
             onSaveRemix={handleSaveRemix}
+            onToast={showToast}
           />
         </ErrorBoundary>
 
-        {/* Create Studio Sheet */}
+        {/* Create Studio Sheet (Loopit-inspired, Zero HTML5) */}
         <ErrorBoundary fallbackTitle="استودیو ساخت متوقف شد" onRetry={handleCloseSheet}>
           <CreateStudioSheet
             open={activeSheet === 'create'}
             springEnabled={springEnabled}
+            drafts={drafts}
             onClose={handleCloseSheet}
             onCreateGame={handleCreateStudioGame}
+            onPlayDraft={handlePlayDraft}
+            onDeleteDraft={handleDeleteDraft}
+            onToast={showToast}
           />
         </ErrorBoundary>
 

@@ -262,6 +262,7 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
 
   public updateConfig(config: GameConfig): void {
     this.config = config;
+    if (config.soundMood) soundService.setMood(config.soundMood);
     this.bgDirty = true;
     this.rebuildBgCache();
     if (this.paused) this.render(1);
@@ -388,8 +389,9 @@ export class RooftopHopEngine implements TweakableMiniGameEngine {
     if (this.spawnTimer <= 0 && this.elapsed > 0.7) {
       const r = Math.random();
       const kind: Obstacle['kind'] = r < 0.3 ? 'ramp' : r < 0.65 ? 'crate' : 'ac';
-      const w = kind === 'ramp' ? 54 : kind === 'ac' ? 38 : 28;
-      const h = kind === 'ramp' ? 26 : kind === 'ac' ? 34 : 30;
+      const objScale = Math.max(0.75, Math.min(1.4, this.config.objectScale ?? 1));
+      const w = (kind === 'ramp' ? 54 : kind === 'ac' ? 38 : 28) * objScale;
+      const h = (kind === 'ramp' ? 26 : kind === 'ac' ? 34 : 30) * objScale;
       this.spawnObstacle(kind, w, h);
       const minGap = Math.max(0.88, 1.55 / (this.config.speed * (0.85 + this.config.difficulty * 0.15)));
       this.spawnTimer = minGap + Math.random() * 0.65;

@@ -231,7 +231,7 @@ export function PlaylistsDrawer({
                 <ChevronLeftIcon size={15} />
               </button>
               <div className="mt-3 text-center text-[10.5px] text-white/35 tabular-nums">
-                {toPersianDigits(games.length)} بازی فعال · v3.9.0
+                {toPersianDigits(games.length)} بازی فعال · v4.0.0
               </div>
             </div>
           </motion.aside>
