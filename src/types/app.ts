@@ -177,12 +177,17 @@ export interface AppSettings {
   autoNextOnGameOver: boolean;
   showFpsHud: boolean;
   email: string;
+  emailVerified?: boolean;
 }
 
 export interface UserProfile {
   handle: string;
   displayName: string;
   verified: boolean;
+  isVerified?: boolean;
+  isOfficialCreator?: boolean;
+  email?: string;
+  emailVerified?: boolean;
   avatarId: number;
   bio: string;
   coins: number;

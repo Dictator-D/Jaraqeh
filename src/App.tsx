@@ -44,6 +44,7 @@ import { ToastHost } from './components/ToastHost';
 import { FpsHudOverlay } from './components/FpsHudOverlay';
 import { generateAutoCover } from './services/coverService';
 import { normalizeRemixTitle } from './services/titleUtils';
+import { evaluateVerification } from './services/verificationService';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
@@ -378,13 +379,44 @@ export default function App() {
     });
   }, []);
 
-  const handleUpdateUser = useCallback((patch: Partial<UserProfile>) => {
-    setUser((prev) => {
-      const next = { ...prev, ...patch };
-      storageService.setUser(next);
-      return next;
-    });
-  }, []);
+  const handleUpdateUser = useCallback(
+    (patch: Partial<UserProfile>) => {
+      setUser((prev) => {
+        const merged = { ...prev, ...patch };
+        const evalRes = evaluateVerification(merged, merged.email ?? settings.email, drafts, games);
+        const next: UserProfile = {
+          ...merged,
+          verified: evalRes.isVerified,
+          isVerified: evalRes.isVerified,
+        };
+        storageService.setUser(next);
+        return next;
+      });
+    },
+    [drafts, games, settings.email]
+  );
+
+  const handleSaveEmail = useCallback(
+    (email: string, emailVerified: boolean) => {
+      setSettings((prev) => {
+        const next = { ...prev, email, emailVerified };
+        storageService.setSettings(next);
+        return next;
+      });
+      setUser((prev) => {
+        const merged: UserProfile = { ...prev, email, emailVerified };
+        const evalRes = evaluateVerification(merged, email, drafts, games);
+        const next: UserProfile = {
+          ...merged,
+          verified: evalRes.isVerified,
+          isVerified: evalRes.isVerified,
+        };
+        storageService.setUser(next);
+        return next;
+      });
+    },
+    [drafts, games]
+  );
 
   const handleScoreUpdate = useCallback(
     (gameId: string, score: number, isGameOver: boolean) => {
@@ -1096,7 +1128,10 @@ export default function App() {
                   unclaimedQuests={unclaimedQuests}
                   springEnabled={springEnabled}
                   isTabActive={activeTab === 'profile'}
+                  email={settings.email}
                   onUpdateUser={handleUpdateUser}
+                  onSaveEmail={handleSaveEmail}
+                  onToast={showToast}
                   onOpenSettings={handleOpenSettings}
                   onShareProfile={handleOpenShareProfile}
                   onOpenQuests={handleOpenQuests}
@@ -1393,10 +1428,13 @@ export default function App() {
             open={activeSheet === 'settings'}
             user={user}
             settings={settings}
+            drafts={drafts}
+            games={games}
             history={history}
             blocked={blocked}
             onClose={handleCloseSheet}
             onUpdateSettings={handleUpdateSettings}
+            onSaveEmail={handleSaveEmail}
             onClearHistory={handleClearHistory}
             onUnblock={handleUnblock}
             onResetScores={handleResetScores}

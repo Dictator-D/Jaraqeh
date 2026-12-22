@@ -5,6 +5,7 @@ import { AVATAR_STYLES, formatPersianCount, toPersianDigits } from '../data/init
 import { SPRING_LIQUID_PILL, SPRING_TACTILE_TAP, getSpring } from '../constants/motion';
 import {
   BookmarkIcon,
+  CheckIcon,
   ClockIcon,
   CoinIcon,
   DraftsIcon,
@@ -16,10 +17,16 @@ import {
   TrophyIcon,
   VerifiedBadge,
 } from './Icons';
+import {
+  evaluateVerification,
+  submitAccountEmail,
+  validateEmail,
+} from '../services/verificationService';
 import { AvatarArtwork, GamePosterArtwork } from './GamePosterArtwork';
 
 interface ProfileViewProps {
   user: UserProfile;
+  email?: string;
   games: GameItem[];
   drafts: DraftItem[];
   likedIds: string[];
@@ -30,6 +37,8 @@ interface ProfileViewProps {
   springEnabled: boolean;
   isTabActive?: boolean;
   onUpdateUser: (patch: Partial<UserProfile>) => void;
+  onSaveEmail?: (email: string, emailVerified: boolean) => void;
+  onToast?: (msg: string) => void;
   onOpenSettings: () => void;
   onShareProfile: () => void;
   onOpenQuests: () => void;
@@ -43,6 +52,7 @@ type ProfileTab = 'created' | 'liked' | 'saved' | 'history';
 
 export const ProfileView = memo(function ProfileView({
   user,
+  email,
   games,
   drafts,
   likedIds,
@@ -53,6 +63,8 @@ export const ProfileView = memo(function ProfileView({
   springEnabled,
   isTabActive: _isTabActive = true,
   onUpdateUser,
+  onSaveEmail,
+  onToast,
   onOpenSettings,
   onShareProfile,
   onOpenQuests,
@@ -65,7 +77,16 @@ export const ProfileView = memo(function ProfileView({
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [bio, setBio] = useState(user.bio);
+  const [emailInput, setEmailInput] = useState(email ?? user.email ?? '');
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [savingEmail, setSavingEmail] = useState(false);
   const [avatarPicker, setAvatarPicker] = useState(false);
+
+  const currentEmail = (email ?? user.email ?? '').trim();
+  const verification = useMemo(
+    () => evaluateVerification(user, currentEmail, drafts, games),
+    [user, currentEmail, drafts, games]
+  );
 
   // GPU-only coin increment micro-animation (zero layout thrash)
   const prevCoinsRef = useRef(user.coins);
@@ -115,10 +136,53 @@ export const ProfileView = memo(function ProfileView({
     [games, bookmarkedIds]
   );
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (!displayName.trim()) return;
-    onUpdateUser({ displayName: displayName.trim(), bio: bio.trim() });
+    setEmailError(null);
+    const trimmedEmail = emailInput.trim();
+
+    if (trimmedEmail !== '') {
+      const check = validateEmail(trimmedEmail);
+      if (!check.valid) {
+        setEmailError(check.error ?? 'فرمت ایمیل معتبر نیست.');
+        return;
+      }
+      if (check.normalized !== currentEmail.toLowerCase()) {
+        setSavingEmail(true);
+        try {
+          const res = await submitAccountEmail(check.normalized, user.handle);
+          if (!res.ok) {
+            setEmailError(res.message);
+            return;
+          }
+          onSaveEmail?.(res.email, false);
+          onUpdateUser({
+            displayName: displayName.trim(),
+            bio: bio.trim(),
+            email: res.email,
+            emailVerified: false,
+            verified: Boolean(user.isOfficialCreator),
+            isVerified: Boolean(user.isOfficialCreator),
+          });
+          onToast?.(res.message);
+          setEditing(false);
+          return;
+        } finally {
+          setSavingEmail(false);
+        }
+      }
+    }
+
+    onUpdateUser({
+      displayName: displayName.trim(),
+      bio: bio.trim(),
+      ...(trimmedEmail === '' ? { email: '', emailVerified: false } : {}),
+    });
+    if (trimmedEmail === '' && currentEmail !== '') {
+      onSaveEmail?.('', false);
+    }
     setEditing(false);
+    onToast?.('تغییرات پروفایل ذخیره شد');
   };
 
   const tabItems: Array<{ id: ProfileTab; label: string }> = [
@@ -130,13 +194,13 @@ export const ProfileView = memo(function ProfileView({
 
   return (
     <div className="no-scrollbar h-full overflow-y-auto bg-black px-4 pb-[118px] pt-3">
-      {/* Top Bar: Single Verified Badge on handle | Coins + Streak + Settings */}
+      {/* Top Bar: Real Verified Badge on handle | Coins + Streak + Settings */}
       <div className="mb-6 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span dir="ltr" className="truncate text-[16px] font-extrabold text-[#F5F5F7]">
             @{user.handle}
           </span>
-          {user.verified && <VerifiedBadge size={16} />}
+          {verification.isVerified && <VerifiedBadge size={16} />}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -264,6 +328,8 @@ export const ProfileView = memo(function ProfileView({
           onClick={() => {
             setDisplayName(user.displayName);
             setBio(user.bio);
+            setEmailInput(currentEmail);
+            setEmailError(null);
             setEditing((e) => !e);
           }}
           className="glass-static h-[40px] flex-1 rounded-full text-[12.5px] font-semibold text-[#F5F5F7] cursor-pointer"
@@ -281,7 +347,7 @@ export const ProfileView = memo(function ProfileView({
         </motion.button>
       </div>
 
-      {/* Inline Edit Form */}
+      {/* Inline Edit Form (with Real Email Field & Regex Validation) */}
       <AnimatePresence>
         {editing && (
           <motion.div
@@ -295,26 +361,63 @@ export const ProfileView = memo(function ProfileView({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="نام نمایشی"
-              className="h-10 rounded-xl bg-white/10 px-3 text-[13px] text-white focus:outline-none"
+              className="prompt-input-clean h-10 rounded-xl bg-white/10 px-3 text-[13px] text-white"
             />
             <textarea
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               rows={2}
               placeholder="توضیح کوتاه درباره خودت"
-              className="resize-none rounded-xl bg-white/10 px-3 py-2 text-[12.5px] text-white focus:outline-none"
+              className="prompt-input-clean resize-none rounded-xl bg-white/10 px-3 py-2 text-[12.5px] text-white"
             />
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-1">
+                <label className="text-[11px] font-semibold text-white/65">ایمیل حساب</label>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    verification.emailStatus === 'verified'
+                      ? 'bg-[#30D158]/16 text-[#30D158]'
+                      : verification.emailStatus === 'unverified'
+                        ? 'bg-[#FF9F0A]/16 text-[#FF9F0A]'
+                        : 'bg-white/[0.08] text-white/55'
+                  }`}
+                >
+                  {verification.emailStatusLabel}
+                </span>
+              </div>
+              <input
+                dir="ltr"
+                type="email"
+                value={emailInput}
+                onChange={(e) => {
+                  setEmailInput(e.target.value);
+                  if (emailError) setEmailError(null);
+                }}
+                placeholder="name@example.com"
+                className="prompt-input-clean h-10 rounded-xl bg-white/10 px-3 text-[13px] text-white placeholder:text-white/35"
+              />
+              {emailError && (
+                <p className="px-1 text-[11px] font-semibold text-[#FF6985]">{emailError}</p>
+              )}
+              <p className="px-1 text-[10.5px] text-white/45">
+                ذخیره ایمیل به معنی تأیید آن نیست؛ تیک آبی فقط پس از تأیید واقعی فعال می‌شود.
+              </p>
+            </div>
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={handleSaveEdit}
-                className="h-9 flex-1 rounded-full bg-white text-[12px] font-bold text-black cursor-pointer"
+                disabled={savingEmail}
+                onClick={() => void handleSaveEdit()}
+                className="h-9 flex-1 rounded-full bg-white text-[12px] font-bold text-black cursor-pointer disabled:opacity-60"
               >
-                ذخیره
+                {savingEmail ? 'در حال ثبت...' : 'ذخیره'}
               </button>
               <button
                 type="button"
-                onClick={() => setEditing(false)}
+                onClick={() => {
+                  setEmailError(null);
+                  setEditing(false);
+                }}
                 className="h-9 flex-1 rounded-full bg-white/10 text-[12px] font-semibold text-white cursor-pointer"
               >
                 لغو
@@ -323,6 +426,101 @@ export const ProfileView = memo(function ProfileView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Transparent Real Verification Card ("دریافت تیک آبی") */}
+      <div className="glass-static mt-3 rounded-[22px] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <VerifiedBadge size={16} className={verification.isVerified ? '' : 'opacity-35 grayscale'} />
+            <span className="text-[12.5px] font-extrabold text-white">
+              {verification.isVerified ? 'حساب تأیید شده است' : 'دریافت تیک آبی'}
+            </span>
+          </div>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              verification.isVerified
+                ? 'bg-[#0A84FF]/18 text-[#60A5FA]'
+                : 'bg-white/[0.08] text-white/60'
+            }`}
+          >
+            {verification.isVerified ? 'فعال' : 'تأییدنشده'}
+          </span>
+        </div>
+
+        <div className="mt-2.5 flex flex-col gap-1.5 text-[11.5px]">
+          <div className="flex items-center justify-between">
+            <span className={verification.emailVerified ? 'text-white/90' : 'text-white/60'}>
+              ۱. ایمیل ثبت و تأیید شده
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 text-[10.5px] font-bold ${
+                verification.emailVerified
+                  ? 'text-[#30D158]'
+                  : verification.hasValidEmail
+                    ? 'text-[#FF9F0A]'
+                    : 'text-white/45'
+              }`}
+            >
+              {verification.emailVerified && <CheckIcon size={12} />}
+              {verification.emailStatusLabel}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span
+              className={
+                verification.hasPublishedGame || verification.profileCompleted
+                  ? 'text-white/90'
+                  : 'text-white/60'
+              }
+            >
+              ۲. بازی منتشرشده یا پروفایل تکمیل
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 text-[10.5px] font-bold ${
+                verification.hasPublishedGame || verification.profileCompleted
+                  ? 'text-[#30D158]'
+                  : 'text-white/45'
+              }`}
+            >
+              {(verification.hasPublishedGame || verification.profileCompleted) && (
+                <CheckIcon size={12} />
+              )}
+              {verification.hasPublishedGame
+                ? `${toPersianDigits(verification.publishedCount)} بازی`
+                : verification.profileCompleted
+                  ? 'پروفایل کامل'
+                  : 'انجام‌نشده'}
+            </span>
+          </div>
+        </div>
+
+        {!verification.isVerified && (
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDisplayName(user.displayName);
+                setBio(user.bio);
+                setEmailInput(currentEmail);
+                setEmailError(null);
+                setEditing(true);
+              }}
+              className="h-8 flex-1 rounded-full bg-white text-[11px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+            >
+              {verification.hasValidEmail ? 'ویرایش ایمیل' : 'ثبت ایمیل'}
+            </button>
+            {!verification.hasPublishedGame && onOpenCreate && (
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="h-8 flex-1 rounded-full bg-white/[0.09] text-[11px] font-bold text-white cursor-pointer active:scale-95 transition-transform"
+              >
+                ساخت و انتشار بازی
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Slim Compact Hub Strip (Creator Hub + Total Records — NO duplicate history card!) */}
       <div className="mt-3 grid grid-cols-2 gap-2.5">

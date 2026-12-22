@@ -129,7 +129,11 @@ export const AVATAR_STYLES = [
 export const INITIAL_USER: UserProfile = {
   handle: 'player_jaraqeh',
   displayName: 'آرش کریمی',
-  verified: true,
+  verified: false,
+  isVerified: false,
+  isOfficialCreator: false,
+  email: '',
+  emailVerified: false,
   avatarId: 4,
   bio: 'ساختن مینی‌گیم‌های رفلکسی و ریمیکس‌های سریع. هر شب یه رکورد جدید.',
   coins: 2450,
@@ -147,7 +151,8 @@ export const INITIAL_SETTINGS: AppSettings = {
   showFeedHint: true,
   autoNextOnGameOver: false,
   showFpsHud: false,
-  email: 'player@jaraqeh.ir',
+  email: '',
+  emailVerified: false,
 };
 
 export const INITIAL_GAMES: GameItem[] = [

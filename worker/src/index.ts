@@ -492,8 +492,44 @@ export default {
       );
     }
 
+    if (request.method === 'POST' && url.pathname === '/api/account/email') {
+      let body: { email?: unknown; handle?: unknown };
+      try {
+        body = (await request.json()) as { email?: unknown; handle?: unknown };
+      } catch {
+        return jsonResponse({ ok: false, error: 'بدنه درخواست نامعتبر است.' }, 400, corsHeaders);
+      }
+
+      const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      if (!rawEmail || !emailRegex.test(rawEmail)) {
+        return jsonResponse(
+          { ok: false, error: 'فرمت ایمیل معتبر نیست.' },
+          400,
+          corsHeaders
+        );
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          email: rawEmail,
+          status: 'pending_verification',
+          emailVerified: false,
+          message:
+            'ایمیل ثبت شد و در انتظار تأیید نهایی است (سرویس ارسال ایمیل تأیید هنوز متصل نشده است).',
+        },
+        200,
+        corsHeaders
+      );
+    }
+
     return jsonResponse(
-      { ok: false, error: 'Not Found', endpoints: ['GET /health', 'POST /api/chat'] },
+      {
+        ok: false,
+        error: 'Not Found',
+        endpoints: ['GET /health', 'POST /api/chat', 'POST /api/account/email'],
+      },
       404,
       corsHeaders
     );

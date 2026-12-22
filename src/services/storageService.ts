@@ -122,14 +122,25 @@ class WriteBehindStorageService {
       readJsonSafe(KEYS.bookmarkedIds, ['game-spark-1']).filter((id) => id !== 'game-asphalt-1')
     );
     this.cache.set(KEYS.followedHandles, readJsonSafe(KEYS.followedHandles, ['amir_dev', 'kian_ux']));
-    this.cache.set(KEYS.settings, {
+    const hydratedSettings: AppSettings = {
       ...INITIAL_SETTINGS,
       ...readJsonSafe<Partial<AppSettings>>(KEYS.settings, {}),
-    });
-    this.cache.set(KEYS.user, {
+    };
+    if (hydratedSettings.email === 'player@jaraqeh.ir' && !hydratedSettings.emailVerified) {
+      hydratedSettings.email = '';
+    }
+    this.cache.set(KEYS.settings, hydratedSettings);
+
+    const hydratedUser: UserProfile = {
       ...INITIAL_USER,
       ...readJsonSafe<Partial<UserProfile>>(KEYS.user, {}),
-    });
+    };
+    const isRealVerified = Boolean(hydratedUser.isOfficialCreator) || Boolean(hydratedUser.emailVerified);
+    hydratedUser.verified = isRealVerified;
+    hydratedUser.isVerified = isRealVerified;
+    hydratedUser.email = hydratedUser.email ?? hydratedSettings.email ?? '';
+    hydratedUser.emailVerified = Boolean(hydratedUser.emailVerified && hydratedSettings.emailVerified);
+    this.cache.set(KEYS.user, hydratedUser);
     const rawDrafts = readJsonSafe<DraftItem[]>(KEYS.drafts, [...INITIAL_DRAFTS]);
     const cleanDrafts = rawDrafts
       .filter((d) => (d.engineId as string) !== 'asphalt-apex')

@@ -1,10 +1,15 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import type { AppSettings, BlockedAccount, HistoryEntry, UserProfile } from '../types/app';
+import type { AppSettings, BlockedAccount, DraftItem, GameItem, HistoryEntry, UserProfile } from '../types/app';
 import { copyTextSafe, toPersianDigits } from '../data/initialData';
 import { SPRING_IOS_SHEET, SPRING_TACTILE_TAP, getSpring } from '../constants/motion';
 import { soundService } from '../services/soundService';
 import { perfMonitor, type PerfSnapshot } from '../services/perfMonitor';
+import {
+  evaluateVerification,
+  submitAccountEmail,
+  validateEmail,
+} from '../services/verificationService';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -20,10 +25,13 @@ interface SettingsViewProps {
   open: boolean;
   user: UserProfile;
   settings: AppSettings;
+  drafts?: DraftItem[];
+  games?: GameItem[];
   history: HistoryEntry[];
   blocked: BlockedAccount[];
   onClose: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onSaveEmail?: (email: string, emailVerified: boolean) => void;
   onClearHistory: () => void;
   onUnblock: (handle: string) => void;
   onResetScores: () => void;
@@ -105,10 +113,13 @@ export const SettingsView = memo(function SettingsView({
   open,
   user,
   settings,
+  drafts = [],
+  games = [],
   history,
   blocked,
   onClose,
   onUpdateSettings,
+  onSaveEmail,
   onClearHistory,
   onUnblock,
   onResetScores,
@@ -118,10 +129,24 @@ export const SettingsView = memo(function SettingsView({
     null | 'email' | 'qr' | 'history' | 'blocked' | 'reset' | 'feedback' | 'terms' | 'logout'
   >(null);
   const [emailInput, setEmailInput] = useState(settings.email);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [savingEmail, setSavingEmail] = useState(false);
   const [feedbackText, setFeedbackText] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [diag, setDiag] = useState<PerfSnapshot>(() => perfMonitor.getSnapshot());
   const [reportCopied, setReportCopied] = useState(false);
+
+  const verification = useMemo(
+    () => evaluateVerification(user, settings.email || user.email, drafts, games),
+    [user, settings.email, drafts, games]
+  );
+
+  useEffect(() => {
+    if (subModal === 'email') {
+      setEmailInput(settings.email || user.email || '');
+      setEmailError(null);
+    }
+  }, [subModal, settings.email, user.email]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,14 +176,30 @@ export const SettingsView = memo(function SettingsView({
     onToast('آمار عملکرد ریست شد');
   };
 
-  const saveEmail = () => {
-    if (!emailInput.includes('@')) {
-      onToast('ایمیل معتبر وارد کن');
+  const saveEmail = async () => {
+    setEmailError(null);
+    const check = validateEmail(emailInput);
+    if (!check.valid) {
+      setEmailError(check.error ?? 'فرمت ایمیل معتبر نیست.');
       return;
     }
-    onUpdateSettings({ email: emailInput.trim() });
-    setSubModal(null);
-    onToast('ایمیل ذخیره شد');
+    setSavingEmail(true);
+    try {
+      const res = await submitAccountEmail(check.normalized, user.handle);
+      if (!res.ok) {
+        setEmailError(res.message);
+        return;
+      }
+      if (onSaveEmail) {
+        onSaveEmail(res.email, false);
+      } else {
+        onUpdateSettings({ email: res.email, emailVerified: false });
+      }
+      setSubModal(null);
+      onToast(res.message);
+    } finally {
+      setSavingEmail(false);
+    }
   };
 
   const sendFeedback = () => {
@@ -204,28 +245,51 @@ export const SettingsView = memo(function SettingsView({
           <div className="no-scrollbar flex-1 overflow-y-auto px-4 pb-14 pt-4">
             {/* Section 1: حساب کاربری */}
             <div className="mb-1.5 px-2 text-[12px] font-semibold text-white/50">حساب کاربری</div>
-            <div className="glass-static mb-5 overflow-hidden rounded-[22px]">
+            <div className="glass-static mb-3 overflow-hidden rounded-[22px]">
               <button
                 type="button"
                 onClick={() => {
-                  setEmailInput(settings.email);
+                  setEmailInput(settings.email || user.email || '');
+                  setEmailError(null);
                   setSubModal('email');
                 }}
-                className="flex w-full items-center justify-between border-b border-white/[0.08] px-4 py-3.5 text-right cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3.5 text-right cursor-pointer"
               >
-                <span className="text-[13.5px] font-medium text-white">ایمیل</span>
-                <span className="flex items-center gap-1.5 text-[12px] text-white/60">
-                  <span dir="ltr">{settings.email}</span>
+                <div className="flex flex-col items-start gap-0.5">
+                  <span className="text-[13.5px] font-medium text-white">ایمیل</span>
+                  <span
+                    className={`text-[10.5px] font-bold ${
+                      verification.emailStatus === 'verified'
+                        ? 'text-[#30D158]'
+                        : verification.emailStatus === 'unverified'
+                          ? 'text-[#FF9F0A]'
+                          : 'text-white/45'
+                    }`}
+                  >
+                    {verification.emailStatusLabel}
+                  </span>
+                </div>
+                <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-white/60">
+                  <span dir="ltr" className="max-w-[160px] truncate">
+                    {settings.email || user.email || 'ثبت ایمیل'}
+                  </span>
                   <ChevronLeftIcon size={15} />
                 </span>
               </button>
 
               <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3.5">
                 <span className="text-[13.5px] font-medium text-white">وضعیت تیک آبی</span>
-                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0A84FF]">
-                  <VerifiedBadge size={15} />
-                  تأیید شده
-                </span>
+                {verification.isVerified ? (
+                  <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0A84FF]">
+                    <VerifiedBadge size={15} />
+                    تأیید شده
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-white/50">
+                    <VerifiedBadge size={15} className="opacity-35 grayscale" />
+                    تأییدنشده
+                  </span>
+                )}
               </div>
 
               <button
@@ -239,6 +303,61 @@ export const SettingsView = memo(function SettingsView({
                 </span>
                 <ChevronLeftIcon size={15} className="text-white/50" />
               </button>
+            </div>
+
+            {/* Real Verification Checklist Card in Settings */}
+            <div className="glass-static mb-5 rounded-[22px] p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[12.5px] font-extrabold text-white">
+                  {verification.isVerified ? 'حساب رسمی و تأیید شده' : 'دریافت تیک آبی'}
+                </span>
+                <span className="text-[10.5px] text-white/50">شرایط واقعی</span>
+              </div>
+              <div className="flex flex-col gap-1.5 text-[11.5px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-white/70">۱. ایمیل ثبت و تأیید شده</span>
+                  <span
+                    className={`font-bold ${
+                      verification.emailVerified
+                        ? 'text-[#30D158]'
+                        : verification.hasValidEmail
+                          ? 'text-[#FF9F0A]'
+                          : 'text-white/45'
+                    }`}
+                  >
+                    {verification.emailStatusLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-white/70">۲. بازی منتشرشده یا پروفایل تکمیل</span>
+                  <span
+                    className={`font-bold ${
+                      verification.hasPublishedGame || verification.profileCompleted
+                        ? 'text-[#30D158]'
+                        : 'text-white/45'
+                    }`}
+                  >
+                    {verification.hasPublishedGame
+                      ? `${toPersianDigits(verification.publishedCount)} بازی`
+                      : verification.profileCompleted
+                        ? 'پروفایل کامل'
+                        : 'انجام‌نشده'}
+                  </span>
+                </div>
+              </div>
+              {!verification.isVerified && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailInput(settings.email || user.email || '');
+                    setEmailError(null);
+                    setSubModal('email');
+                  }}
+                  className="mt-3 h-8 w-full rounded-full bg-white text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform"
+                >
+                  {verification.hasValidEmail ? 'بررسی و ویرایش ایمیل' : 'افزودن ایمیل حساب'}
+                </button>
+              )}
             </div>
 
             {/* Section 2: ظاهر و انیمیشن (REAL LIVE EFFECT) */}
@@ -610,19 +729,46 @@ export const SettingsView = memo(function SettingsView({
 
                   {subModal === 'email' && (
                     <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="text-white/60">وضعیت فعلی:</span>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            verification.emailStatus === 'verified'
+                              ? 'border-[#30D158]/35 bg-[#30D158]/15 text-[#30D158]'
+                              : verification.emailStatus === 'unverified'
+                                ? 'border-[#FF9F0A]/35 bg-[#FF9F0A]/15 text-[#FF9F0A]'
+                                : 'border-white/15 bg-white/10 text-white/65'
+                          }`}
+                        >
+                          {verification.emailStatusLabel}
+                        </span>
+                      </div>
                       <input
                         dir="ltr"
                         type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        placeholder="you@example.com"
                         value={emailInput}
-                        onChange={(e) => setEmailInput(e.target.value)}
-                        className="h-11 rounded-2xl bg-white/10 px-3.5 text-[13px] text-white focus:outline-none"
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          if (emailError) setEmailError(null);
+                        }}
+                        className="h-11 rounded-2xl border border-white/15 bg-white/10 px-3.5 text-[13px] text-white placeholder:text-white/35 focus:border-white/35 focus:outline-none"
                       />
+                      {emailError && (
+                        <p className="text-[11.5px] font-medium text-[#FF453A]">{emailError}</p>
+                      )}
+                      <p className="text-[11px] leading-relaxed text-white/55">
+                        پس از ذخیره، ایمیل شما در وضعیت «ثبت‌شده (تأییدنشده)» قرار می‌گیرد و تا تأیید واقعی، تیک آبی فعال نمی‌شود.
+                      </p>
                       <button
                         type="button"
+                        disabled={savingEmail}
                         onClick={saveEmail}
-                        className="liquid-glass-bright h-10 rounded-full text-[13px] font-bold text-[#09090B] cursor-pointer"
+                        className="liquid-glass-bright h-10 rounded-full text-[13px] font-bold text-[#09090B] cursor-pointer disabled:opacity-60"
                       >
-                        ذخیره ایمیل
+                        {savingEmail ? 'در حال ثبت...' : 'ذخیره ایمیل'}
                       </button>
                     </div>
                   )}
@@ -632,7 +778,7 @@ export const SettingsView = memo(function SettingsView({
                       <ProfileQrSvg seed={user.handle} />
                       <div dir="ltr" className="text-[13px] font-bold text-white flex items-center gap-1">
                         @{user.handle}
-                        {user.verified && <VerifiedBadge size={14} />}
+                        {verification.isVerified && <VerifiedBadge size={14} />}
                       </div>
                       <button
                         type="button"
