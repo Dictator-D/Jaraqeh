@@ -15,7 +15,7 @@ export interface Env {
 const BUILD_MODEL = 'free/qwen4-35B-A3B';
 const CHAT_MODEL = 'free/deepseek-v4.1-flash';
 
-const BUILD_TIMEOUT_MS = 35000;
+const BUILD_TIMEOUT_MS = 40000;
 const CHAT_TIMEOUT_MS = 12000;
 
 const BROWSER_UA =
@@ -108,24 +108,7 @@ const CHAT_SYSTEM_PROMPT = `تو دستیار هوشمند و صمیمی است�
 - اگر کاربر سلام کرد یا احوالپرسی کرد، صمیمی جواب بده و بگو چه بازی یا مینی‌اپی می‌خواد بسازی (مثلاً: «سلام! خوبم، مرسی. چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟»).
 - هیچ سوال کلیشه‌ای یا اضافی نپرس.`;
 
-const BUILD_SYSTEM_PROMPT = `You are Jaraqeh Studio's expert mobile HTML5 game & mini-app engineer.
-Your job is to ALWAYS output a complete, working, fun, responsive single-file HTML5 document — NEVER refuse, NEVER ask clarifying questions, NEVER say the request is too vague!
-If the user gives a broad request like "یک بازی گوشی بساز" or "make a mobile game", immediately pick ONE fun, fast, addictive mobile mini-game (e.g., neon reflex tapper, falling-block dodge, color-match grid, brick breaker, snake, or stacker) and build it!
-
-OUTPUT FORMAT (STRICT — NO markdown code fences, NO extra text before or after):
-Line 1 MUST be a single HTML metadata comment:
-<!--JARAQEH:{"title":"Short creative title in user language","category":"آرکید","reply":"1 short friendly sentence in user language describing what you built"}-->
-(category must be one of: "آرکید", "پازل", "رفلکس")
-Immediately after Line 1, output the complete working HTML5 document starting with <!doctype html> and ending with </html>.
-
-REQUIREMENTS FOR THE HTML5 DOCUMENT:
-- Inline <style> and <script> only. ZERO external assets, fonts, images, or CDN URLs.
-- Sleek dark mobile UI filling 100vw x 100vh, overflow: hidden, touch-action: none/manipulation.
-- Full touch/pointer controls (pointerdown/pointermove/click + on-screen buttons when helpful like Snake D-pad).
-- For games: clear score display, game-over state, instant restart button, smooth requestAnimationFrame loop.
-- For non-game tools/apps/memes (calculator, timer, widget, etc.): clean working UI with NO unrelated game-over/lives.
-- Keep code compact and fast to generate (roughly 80–160 lines total) with ZERO console errors and NO alert()/confirm()/prompt().
-- For bugfixes: analyze the errorText and currentHtml, fix the root cause completely, and output the repaired full HTML5 document.`;
+const BUILD_SYSTEM_PROMPT = `Return ONLY a compact working single-file HTML5 mobile game or mini-app starting with <!doctype html>. Dark UI, 100vw x 100vh, touch controls, score & restart for games (no game-over for non-game tools). Include a short title inside <title>. Zero external URLs, zero markdown, zero explanation. If the request is broad (e.g. "یک بازی گوشی بساز"), pick one fun fast mobile arcade game and build it immediately. Never refuse or ask questions.`;
 
 function parseRawHtmlResponse(raw: string, userMessage: string, mode: string) {
   const lang = detectLang(userMessage);
@@ -278,8 +261,9 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
       body: JSON.stringify({
         model,
         messages: apiMessages,
-        temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.45 : 0.7,
-        max_tokens: heavy ? 2400 : 240,
+        temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.4 : 0.7,
+        max_tokens: heavy ? 1500 : 240,
+        stream: false,
       }),
     });
 
