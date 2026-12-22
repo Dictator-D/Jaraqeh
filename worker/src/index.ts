@@ -254,138 +254,143 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
     content: heavy ? buildUserMessage(payload) : payload.message,
   });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const maxAttempts = heavy ? 3 : 2;
+  let lastStatus: number | null = null;
+  let lastError = 'OpenRouter request failed';
+  let lastHttpStatus = 502;
+  let attempts = 0;
 
-  try {
-    const res = await fetch(OPENROUTER_ENDPOINT, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-        'HTTP-Referer': SITE_REFERER,
-        'X-Title': SITE_TITLE,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages: apiMessages,
-        temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.55 : 0.7,
-        max_tokens: heavy ? 4096 : 300,
-        stream: false,
-      }),
-    });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    attempts = attempt;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    const latencyMs = Date.now() - startedAt;
+    try {
+      const res = await fetch(OPENROUTER_ENDPOINT, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+          'HTTP-Referer': SITE_REFERER,
+          'X-Title': SITE_TITLE,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: apiMessages,
+          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.55 : 0.7,
+          max_tokens: heavy ? 4096 : 300,
+          stream: false,
+        }),
+      });
 
-    if (!res.ok) {
-      const snippet = (await res.text().catch(() => '')).slice(0, 220);
-      return {
-        ok: false as const,
-        status: res.status === 429 ? 429 : res.status === 401 || res.status === 403 ? res.status : 502,
-        lastStatus: res.status,
-        error: `OpenRouter HTTP ${res.status}: ${snippet || res.statusText}`,
-        route,
-        attempts: 1,
-        latencyMs,
+      const latencyMs = Date.now() - startedAt;
+
+      if (!res.ok) {
+        const snippet = (await res.text().catch(() => '')).slice(0, 220);
+        lastStatus = res.status;
+        lastHttpStatus =
+          res.status === 429 ? 429 : res.status === 401 || res.status === 403 ? res.status : 502;
+        lastError = `OpenRouter HTTP ${res.status}: ${snippet || res.statusText}`;
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          return {
+            ok: false as const,
+            status: lastHttpStatus,
+            lastStatus,
+            error: lastError,
+            route,
+            attempts,
+            latencyMs,
+          };
+        }
+        continue;
+      }
+
+      const rawJson = (await res.json()) as {
+        model?: string;
+        choices?: Array<{ message?: { content?: string } }>;
+        error?: { message?: string; code?: number };
       };
-    }
 
-    const rawJson = (await res.json()) as {
-      model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
-      error?: { message?: string; code?: number };
-    };
+      if (rawJson?.error) {
+        lastStatus = rawJson.error.code ?? null;
+        lastHttpStatus = 502;
+        lastError = rawJson.error.message || 'OpenRouter error response';
+        continue;
+      }
 
-    if (rawJson?.error) {
-      return {
-        ok: false as const,
-        status: 502,
-        lastStatus: rawJson.error.code ?? null,
-        error: rawJson.error.message || 'OpenRouter error response',
-        route,
-        attempts: 1,
-        latencyMs,
-      };
-    }
+      const content = rawJson?.choices?.[0]?.message?.content;
+      const modelUsed = typeof rawJson?.model === 'string' && rawJson.model ? rawJson.model : model;
 
-    const content = rawJson?.choices?.[0]?.message?.content;
-    const modelUsed = typeof rawJson?.model === 'string' && rawJson.model ? rawJson.model : model;
+      if (typeof content !== 'string' || !content.trim()) {
+        lastStatus = res.status;
+        lastHttpStatus = 502;
+        lastError = `Model ${modelUsed} returned an empty response.`;
+        continue;
+      }
 
-    if (typeof content !== 'string' || !content.trim()) {
-      return {
-        ok: false as const,
-        status: 502,
-        lastStatus: res.status,
-        error: `Model ${modelUsed} returned an empty response.`,
-        route,
-        attempts: 1,
-        latencyMs,
-      };
-    }
+      if (!heavy) {
+        return {
+          ok: true as const,
+          data: {
+            language: lang,
+            intent: 'greeting',
+            projectType: 'none',
+            reply: content.trim().slice(0, 800),
+            thinkingSteps: [],
+            filesChanged: [],
+            title: '',
+            category: 'آرکید',
+            questions: [],
+            html: '',
+          },
+          modelUsed,
+          route,
+          attempts,
+          latencyMs,
+        };
+      }
 
-    if (!heavy) {
+      const parsed = parseRawHtmlResponse(content, payload.message, payload.mode ?? 'chat');
+      if (!parsed.html || parsed.html.length < 120) {
+        lastStatus = res.status;
+        lastHttpStatus = 502;
+        lastError = `مدل ${modelUsed} کد کامل HTML5 برنگرداند. دوباره تلاش کن.`;
+        continue;
+      }
+
       return {
         ok: true as const,
-        data: {
-          language: lang,
-          intent: 'greeting',
-          projectType: 'none',
-          reply: content.trim().slice(0, 800),
-          thinkingSteps: [],
-          filesChanged: [],
-          title: '',
-          category: 'آرکید',
-          questions: [],
-          html: '',
-        },
+        data: parsed,
         modelUsed,
         route,
-        attempts: 1,
+        attempts,
         latencyMs,
       };
-    }
-
-    const parsed = parseRawHtmlResponse(content, payload.message, payload.mode ?? 'chat');
-    if (!parsed.html || parsed.html.length < 120) {
-      return {
-        ok: false as const,
-        status: 502,
-        lastStatus: res.status,
-        error: `مدل ${modelUsed} کد کامل HTML5 برنگرداند. دوباره تلاش کن.`,
-        route,
-        attempts: 1,
-        latencyMs,
-      };
-    }
-
-    return {
-      ok: true as const,
-      data: parsed,
-      modelUsed,
-      route,
-      attempts: 1,
-      latencyMs,
-    };
-  } catch (err) {
-    const isAbort = err instanceof Error && err.name === 'AbortError';
-    return {
-      ok: false as const,
-      status: 502,
-      lastStatus: null,
-      error: isAbort
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      lastStatus = null;
+      lastHttpStatus = 502;
+      lastError = isAbort
         ? `زمان پاسخ‌گویی OpenRouter به پایان رسید (${timeoutMs}ms).`
         : err instanceof Error
           ? err.message
-          : 'Network error',
-      route,
-      attempts: 1,
-      latencyMs: Date.now() - startedAt,
-    };
-  } finally {
-    clearTimeout(timer);
+          : 'Network error';
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  return {
+    ok: false as const,
+    status: lastHttpStatus,
+    lastStatus,
+    error: lastError,
+    route,
+    attempts,
+    latencyMs: Date.now() - startedAt,
+  };
 }
 
 export default {
