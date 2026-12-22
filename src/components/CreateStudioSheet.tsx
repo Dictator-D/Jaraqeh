@@ -296,7 +296,7 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
     if (isPreparingQa) return;
     const trimmed = prompt.trim();
     if (!trimmed) {
-      onToast('اول ایده بازیت رو کوتاه بنویس');
+      onToast('پیام یا ایده بازیت رو بنویس');
       return;
     }
 
@@ -312,11 +312,13 @@ export const CreateStudioSheet = memo(function CreateStudioSheet({
 
       soundService.playTick();
       setPrompt('');
+      // Always start in neutral Studio Chat mode so casual greetings ("سلام", "Hi")
+      // NEVER create a draft, @handle tag, or preview card named after the message.
       onOpenEditorTarget({
-        source: 'template',
-        id: `studio-${Date.now()}`,
-        title: seed.title,
-        caption: seed.caption,
+        source: 'chat',
+        id: `chat-${Date.now()}`,
+        title: 'دستیار جرقه',
+        caption: '',
         hint,
         engineId: seed.engineId,
         posterVariant: seed.posterVariant,

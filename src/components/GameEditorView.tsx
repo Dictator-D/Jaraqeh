@@ -35,7 +35,7 @@ import { PreBuildQuestionFlow } from './PreBuildQuestionFlow';
 import { HybridSandboxFrame } from './HybridSandboxFrame';
 
 export interface EditorTarget {
-  source: 'remix' | 'draft' | 'template';
+  source: 'chat' | 'remix' | 'draft' | 'template';
   id: string;
   title: string;
   caption: string;
@@ -143,6 +143,7 @@ export const GameEditorView = memo(function GameEditorView({
   const [customHtml, setCustomHtml] = useState<string | undefined>(undefined);
   const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
   const [firstBuildAsked, setFirstBuildAsked] = useState(false);
+  const [hasProject, setHasProject] = useState(false);
 
   // Bottom-to-top live Preview Sheet state
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -164,8 +165,8 @@ export const GameEditorView = memo(function GameEditorView({
   const keyboardInset = useVisualViewportInset(open);
 
   const gameHandleTag = useMemo(
-    () => (target ? formatGameHandleTag(title || target.title) : '@بازی'),
-    [target, title]
+    () => (hasProject && target && title && title !== 'دستیار جرقه' ? formatGameHandleTag(title) : ''),
+    [hasProject, target, title]
   );
 
   const clearTimers = () => {
@@ -252,6 +253,15 @@ export const GameEditorView = memo(function GameEditorView({
       if (!target) return;
       const steps = res.thinkingSteps;
 
+      if (res.modelUsed) {
+        console.debug('[jaraqeh-ai]', {
+          modelUsed: res.modelUsed,
+          attempts: res.attempts,
+          latencyMs: res.latencyMs,
+          intent: res.intent,
+        });
+      }
+
       if (steps.length === 0) {
         setIsThinking(false);
         setMessages((prev) => [
@@ -300,21 +310,25 @@ export const GameEditorView = memo(function GameEditorView({
         const nextHtml = res.generatedHtml ?? customHtml;
         const nextEngineId: EngineId = res.generatedHtml ? 'custom-html' : engineId;
         const nextCat: GameItem['category'] = res.generatedCategory ?? category;
+        const resolvedBaseTitle =
+          res.generatedTitle ||
+          (title && title !== 'دستیار جرقه' ? title : target.title !== 'دستیار جرقه' ? target.title : 'پروژه جدید جرقه');
         const nextTitle = normalizeRemixTitle(
-          res.generatedTitle || title || target.title,
+          resolvedBaseTitle,
           target.source === 'remix' && !res.generatedTitle
         );
         const nextCover =
           coverImage || generateAutoCover(nextTitle, nextCat, nextConfig, nextEngineId);
 
-        setConfig(nextConfig);
-        setCustomHtml(nextHtml);
-        setEngineId(nextEngineId);
-        setCategory(nextCat);
-        setTitle(nextTitle);
-        setCoverImage(nextCover);
-
         if (res.attachPreviewCard) {
+          setHasProject(true);
+          setConfig(nextConfig);
+          setCustomHtml(nextHtml);
+          setEngineId(nextEngineId);
+          setCategory(nextCat);
+          setTitle(nextTitle);
+          setCoverImage(nextCover);
+
           commitDraftAutoSave({
             nextConfig,
             nextTitle,
@@ -436,13 +450,17 @@ export const GameEditorView = memo(function GameEditorView({
       ...target.config,
       palette: { ...target.config.palette },
     };
-    const cleanTitle = normalizeRemixTitle(target.title, target.source === 'remix');
+    const isChatOnly = target.source === 'chat';
+    const cleanTitle = isChatOnly
+      ? 'دستیار جرقه'
+      : normalizeRemixTitle(target.title, target.source === 'remix');
+    setHasProject(!isChatOnly);
     setTitle(cleanTitle);
     setCategory(target.category);
     setEngineId(target.customHtml ? 'custom-html' : target.engineId);
     setCustomHtml(target.customHtml);
     setConfig(clonedConfig);
-    setCoverImage(target.coverImage);
+    setCoverImage(isChatOnly ? undefined : target.coverImage);
     setDraftId(target.source === 'draft' ? target.id : undefined);
     setFirstBuildAsked(Boolean(target.firstPromptAsked));
     setInput('');
@@ -452,31 +470,37 @@ export const GameEditorView = memo(function GameEditorView({
     setQaOpen(false);
     setPendingBuildResponse(null);
 
-    const tag = formatGameHandleTag(cleanTitle);
-    const introMsg: ChatMessage = {
-      id: `intro-${target.id}`,
-      role: 'agent',
-      text:
-        target.source === 'remix'
-          ? `روی ${tag} آماده‌ام! هر تغییری می‌خوای — از سرعت و قوانین تا ساخت یک نسخه کاملاً جدید یا میم تعاملی — برام بنویس.`
-          : target.source === 'draft'
-            ? `پیش‌نویس ${tag} باز شد. می‌تونی تغییرات جدید بدی یا مستقیم کارت پیش‌نمایش پایین رو باز کنی.`
-            : `آماده ساختم! ایده بازی، پازل، میم تعاملی یا مینی‌اپ مورد نظرت رو بنویس تا برات بسازمش.`,
-      previewCard:
-        target.source === 'draft' || target.source === 'template'
-          ? {
-              title: cleanTitle,
-              coverImage: target.coverImage,
-              posterVariant: target.posterVariant,
-              config: clonedConfig,
-              engineId: target.customHtml ? 'custom-html' : target.engineId,
-              customHtml: target.customHtml,
-            }
-          : undefined,
-    };
-    setMessages([introMsg]);
+    const tag = !isChatOnly ? formatGameHandleTag(cleanTitle) : '';
+    const shouldShowIntro = !(isChatOnly && target.initialPrompt && target.initialPrompt.trim());
+    if (shouldShowIntro) {
+      const introMsg: ChatMessage = {
+        id: `intro-${target.id}`,
+        role: 'agent',
+        text: isChatOnly
+          ? 'سلام! چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟'
+          : target.source === 'remix'
+            ? `روی ${tag} آماده‌ام! هر تغییری می‌خوای — از سرعت و قوانین تا ساخت یک نسخه کاملاً جدید یا میم تعاملی — برام بنویس.`
+            : target.source === 'draft'
+              ? `پیش‌نویس ${tag} باز شد. می‌تونی تغییرات جدید بدی یا مستقیم کارت پیش‌نمایش پایین رو باز کنی.`
+              : `آماده ساختم! ایده بازی، پازل، میم تعاملی یا مینی‌اپ مورد نظرت رو بنویس تا برات بسازمش.`,
+        previewCard:
+          target.source === 'draft' || target.source === 'template'
+            ? {
+                title: cleanTitle,
+                coverImage: target.coverImage,
+                posterVariant: target.posterVariant,
+                config: clonedConfig,
+                engineId: target.customHtml ? 'custom-html' : target.engineId,
+                customHtml: target.customHtml,
+              }
+            : undefined,
+      };
+      setMessages([introMsg]);
+    } else {
+      setMessages([]);
+    }
 
-    if (!target.customHtml) {
+    if (!isChatOnly && !target.customHtml) {
       const diag = validateAndDiagnoseGame(clonedConfig, target.engineId);
       if (diag.severity === 'error') {
         appendBugMessage(diag.issues[0] ?? 'تنظیمات بازی نامعتبر است');
@@ -487,7 +511,7 @@ export const GameEditorView = memo(function GameEditorView({
       const initText = target.initialPrompt.trim();
       const tid = window.setTimeout(() => {
         void sendMessage(initText);
-      }, 220);
+      }, 180);
       timersRef.current.push(tid);
     }
   }, [open, target?.id, target?.source]);
@@ -650,26 +674,35 @@ export const GameEditorView = memo(function GameEditorView({
               >
                 <CloseIcon size={17} />
               </button>
-              <div className="h-9 w-7 shrink-0 overflow-hidden rounded-lg border border-white/12">
-                <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
-              </div>
+              {hasProject && (
+                <div className="h-9 w-7 shrink-0 overflow-hidden rounded-lg border border-white/12">
+                  <GamePosterArtwork variant={target.posterVariant} coverImage={coverImage} />
+                </div>
+              )}
               <div className="min-w-0">
                 <div className="truncate text-[14px] font-extrabold text-white">
-                  {normalizeRemixTitle(title || target.title, target.source === 'remix')}
+                  {hasProject
+                    ? normalizeRemixTitle(title || target.title, target.source === 'remix')
+                    : 'دستیار جرقه'}
                 </div>
-                <div dir="ltr" className="truncate text-[10.5px] font-semibold text-white/45">
-                  @{userHandle}
+                <div
+                  dir={hasProject ? 'ltr' : 'rtl'}
+                  className="truncate text-[10.5px] font-semibold text-white/45"
+                >
+                  {hasProject ? `@${userHandle}` : 'استودیوی ساخت بازی و مینی‌اپ'}
                 </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleOpenPublishFlow}
-              className="liquid-glass-bright shrink-0 rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
-            >
-              انتشار در فید
-            </button>
+            {hasProject && (
+              <button
+                type="button"
+                onClick={handleOpenPublishFlow}
+                className="liquid-glass-bright shrink-0 rounded-full px-3.5 py-1.5 text-[11.5px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform will-change-transform"
+              >
+                انتشار در فید
+              </button>
+            )}
           </header>
 
           {/* Agentic Chat Message Stream */}
@@ -768,14 +801,6 @@ export const GameEditorView = memo(function GameEditorView({
                         <div className="px-1 text-[10.5px] text-[#F59E0B]/85">{msg.notice}</div>
                       )}
 
-                      {msg.modelUsed && (
-                        <div dir="ltr" className="flex items-center gap-1.5 px-1 font-mono text-[9.5px] text-white/40">
-                          <span>{msg.modelUsed}</span>
-                          {msg.latencyMs ? <span>· {msg.latencyMs}ms</span> : null}
-                          {msg.attempts && msg.attempts > 1 ? <span>· #{msg.attempts}</span> : null}
-                        </div>
-                      )}
-
                       {msg.modifiedFiles && msg.modifiedFiles.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 px-0.5">
                           {msg.modifiedFiles.map((file) => (
@@ -853,7 +878,11 @@ export const GameEditorView = memo(function GameEditorView({
                       void sendMessage(input);
                     }
                   }}
-                  placeholder={`به ${gameHandleTag} چی اضافه کنم یا چه بازی جدیدی بسازم؟`}
+                  placeholder={
+                    gameHandleTag
+                      ? `به ${gameHandleTag} چی اضافه کنم یا چه تغییری بدم؟`
+                      : 'پیام یا ایده بازی، میم یا مینی‌اپ رو بنویس...'
+                  }
                   className="prompt-input-clean max-h-24 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-white/40"
                 />
               </div>

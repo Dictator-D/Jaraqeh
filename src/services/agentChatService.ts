@@ -340,8 +340,12 @@ export const localAgentChatAdapter: AgentChatAdapter = {
     const lang = detectPromptLanguage(request.messageText);
     const isFa = lang === 'fa';
     const intent = classifyUserIntent(request.messageText, request.forceBugFix);
-    const tag = formatGameHandleTag(request.gameTitle);
-    const seed = request.messageText.length * 7 + Date.now() % 19;
+    const hasRealProject =
+      Boolean(request.gameTitle) &&
+      request.gameTitle !== 'دستیار جرقه' &&
+      !request.isNewGameSource;
+    const tag = hasRealProject ? formatGameHandleTag(request.gameTitle) : '';
+    const seed = request.messageText.length * 7 + (Date.now() % 19);
 
     // 1. Natural casual responses (ZERO unintended game build!)
     if (intent === 'greeting') {
@@ -349,8 +353,12 @@ export const localAgentChatAdapter: AgentChatAdapter = {
         language: lang,
         intent,
         reply: isFa
-          ? `سلام! خوبم، ممنون که سر زدی. الان روی ${tag} هستم — هر تغییری توی سرعت، فیزیک، تم رنگی، سختی یا حس صدا خواستی بهم بگو تا مستقیم برات انجامش بدم.`
-          : `Hey! Doing great — I'm ready on ${tag}. Tell me anything you'd like to adjust in speed, physics, palette, rules, or audio.`,
+          ? hasRealProject
+            ? `سلام! چه تغییری می‌خوای روی ${tag} بدم؟`
+            : 'سلام! چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟'
+          : hasRealProject
+            ? `Hey! What should we change on ${tag}?`
+            : 'Hey! What game, meme, or mini-app do you want to build today?',
         thinkingSteps: [],
         modifiedFiles: [],
         changesSummary: [],
@@ -365,8 +373,8 @@ export const localAgentChatAdapter: AgentChatAdapter = {
         language: lang,
         intent,
         reply: isFa
-          ? `خواهش می‌کنم! هر زمان خواستی ${tag} رو ریزتر تنظیم کنیم یا یه حس تازه‌تر بهش بدیم، فقط برام بنویس.`
-          : `Anytime! Whenever you want to tweak ${tag} further or try a new vibe, just let me know.`,
+          ? 'خواهش می‌کنم! هر ایده تازه‌ای داشتی یا خواستی چیزی بسازیم بهم بگو.'
+          : 'Anytime! Whenever you want to build or tweak something, just let me know.',
         thinkingSteps: [],
         modifiedFiles: [],
         changesSummary: [],
@@ -381,8 +389,8 @@ export const localAgentChatAdapter: AgentChatAdapter = {
         language: lang,
         intent,
         reply: isFa
-          ? `روی ${tag} می‌تونم این کارها رو برات انجام بدم:\n• تنظیم سرعت، سختی، جاذبه و اندازه اجزا\n• عوض کردن تم رنگی و فضای بصری (مثلاً بنفش تیره، ماچا یا غروب)\n• تغییر لحن صدا (شفاف، آرام ASMR یا آرکید)\n• فعال‌سازی کمبو سریع، امتیاز دوبرابر یا فرصت بیشتر\n• تشخیص و رفع خودکار باگ‌های بازی`
-          : `On ${tag}, I can help you with:\n• Tuning speed, difficulty, gravity, and object scale\n• Switching palettes & visual mood\n• Adjusting audio style (crisp, chill ASMR, arcade)\n• Enabling fast combos, double points, or extra grace\n• Detecting and fixing runtime bugs automatically`,
+          ? 'من دستیار استودیوی جرقه‌ام! می‌تونم برات بازی آرکید و پازل، میم تعاملی، ابزارک یا مینی‌اپ بسازم، روی بازی‌های فید ریمیکس بزنم یا باگ‌ها رو پیدا و رفع کنم.'
+          : "I'm Jaraqeh Studio's assistant! I can build mobile games, interactive memes, widgets, or mini-apps, remix feed games, and detect & fix bugs.",
         thinkingSteps: [],
         modifiedFiles: [],
         changesSummary: [],
@@ -397,8 +405,8 @@ export const localAgentChatAdapter: AgentChatAdapter = {
         language: lang,
         intent,
         reply: isFa
-          ? `متوجه شدم! اگه می‌خوای تغییری روی ${tag} اعمال کنم، مثلاً بگو «سرعتش بیشتر شه»، «تمش بنفش تیره شه» یا «آروم و ریلکس شه».`
-          : `Got it! If you'd like me to edit ${tag}, try saying things like "make it faster", "switch to deep violet theme", or "add low gravity".`,
+          ? 'هستم کنارت! هر وقت خواستی یه بازی، میم یا مینی‌اپ بسازی یا ایده‌ت رو تست کنی، فقط توضیحش بده.'
+          : "I'm right here! Whenever you want to build a game, meme, or mini-app, just describe it.",
         thinkingSteps: [],
         modifiedFiles: [],
         changesSummary: [],

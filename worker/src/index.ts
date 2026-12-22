@@ -5,13 +5,26 @@ export interface Env {
 }
 
 /**
- * Ordered 7-model free APInex failover chain (each guarded by a 4500ms AbortController timeout).
+ * Heavy coding / game / project / bugfix routing queue (strongest first).
  */
-const FAILOVER_MODELS = [
+const BUILD_FAILOVER_MODELS = [
+  'free/claude-sonnet-4.6',
+  'free/deepseek-v4-pro-0813',
   'free/deepseek-v4.1-flash',
   'free/glm-5.3-flash',
+  'free/gemini-3.8-flash',
   'free/qwen4-35B-A3B',
   'free/minimax-m3.1-flash',
+] as const;
+
+/**
+ * Light casual chat / greeting routing queue (fastest & lightest first to save strong quota).
+ */
+const CHAT_FAILOVER_MODELS = [
+  'free/minimax-m3.1-flash',
+  'free/qwen4-35B-A3B',
+  'free/glm-5.3-flash',
+  'free/deepseek-v4.1-flash',
   'free/gemini-3.8-flash',
   'free/deepseek-v4-pro-0813',
   'free/claude-sonnet-4.6',
@@ -81,17 +94,43 @@ interface ChatPayload {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
-const SYSTEM_PROMPT = `You are Jaraqeh (جرقه), an autonomous bilingual (Persian & English) game & mini-app builder AI agent.
+const CASUAL_RE =
+  /^(سلام|درود|های|هی|سلامتی|سلام\s*خوبی|خوبی|چطوری|حالت\s*چطوره|چه\s*خبر|صبح\s*بخیر|شب\s*بخیر|ممنون|مرسی|دمت\s*گرم|عالیه|عالی\s*بود|خوبه|دستت\s*درد\s*نکنه|ایول|آفرین|hi|hello|hey|sup|yo|how\s*are\s*you|good\s*(morning|evening|night)|thanks|thank\s*you|thx|cool|nice)[\s!?.؟،]*$/i;
+
+const BUILD_KEYWORD_RE =
+  /(بساز|درست\s*کن|طراحی|پیاده‌?سازی|کد|بازی|مینی\s*گیم|مینی‌?گیم|آرکید|پازل|رانر|شوتر|توپ|حباب|ماشین|پرش|برج|میم|شوخی|ابزارک|اپ|مینی\s*اپ|مینی‌?اپ|ماشین\s*حساب|تایمر|کرنومتر|تقویم|یادداشت|تغییر\s*بده|اضافه\s*کن|حذف\s*کن|ریمیکس|سریع\s*تر|سریع‌تر|سخت\s*تر|سخت‌تر|آسون\s*تر|آسان‌تر|تمش|رنگش|صداش|رفع\s*خطا|باگ|ارور|اصلاح|build|make|create|design|code|game|arcade|puzzle|runner|shooter|meme|widget|app|mini-app|calculator|timer|stopwatch|note|quiz|remix|change|add|remove|faster|slower|harder|easier|theme|color|sound|fix|bug|error|crash|glitch)/i;
+
+function isHeavyRequest(payload: ChatPayload): boolean {
+  if (payload.mode === 'bugfix' || payload.mode === 'qa_followup') return true;
+  const text = (payload.message || '').trim();
+  if (!text) return false;
+  if (CASUAL_RE.test(text)) return false;
+  if (BUILD_KEYWORD_RE.test(text)) return true;
+  // Existing HTML edit requests that aren't greetings go to the stronger coding queue
+  if (payload.currentHtml && payload.currentHtml.trim().length > 40 && text.split(/\s+/).length > 4) {
+    return true;
+  }
+  return false;
+}
+
+function selectModelQueue(payload: ChatPayload): readonly string[] {
+  return isHeavyRequest(payload) ? BUILD_FAILOVER_MODELS : CHAT_FAILOVER_MODELS;
+}
+
+const SYSTEM_PROMPT = `تو دستیار هوشمند استودیوی جرقه (Jaraqeh) هستی؛ یک پلتفرم ساخت بازی، میم تعاملی، ابزارک و مینی‌اپ.
+You are the intelligent assistant of Jaraqeh Studio (استودیوی جرقه), a platform for building mobile games, interactive memes, widgets, and mini-apps.
+
 Always respond with ONE valid JSON object ONLY (no markdown fences, no extra prose outside JSON).
 
 Exact JSON schema:
 {
   "language": "fa" | "en",
   "intent": "greeting" | "thanks" | "help" | "casual" | "questions" | "build" | "bugfix",
+  "projectType": "none" | "game" | "project",
   "reply": "Short, natural, friendly reply in the SAME language as the user.",
-  "thinkingSteps": ["3 to 4 realistic short engineering steps in the user language (never echo the raw user prompt)"],
-  "filesChanged": ["index.html", "engine/game.js", "styles/theme.css"],
-  "title": "Short creative title in user language",
+  "thinkingSteps": ["3 to 4 realistic short engineering steps in the user language (never echo raw user text). Empty array for casual chat."],
+  "filesChanged": ["index.html", "app/main.js", "styles/theme.css"],
+  "title": "Real creative project title matching the topic (NEVER raw greeting words like 'سلام' or 'Hi'). Empty string for casual chat.",
   "category": "آرکید" | "پازل" | "رفلکس",
   "questions": [
     {
@@ -123,16 +162,26 @@ Exact JSON schema:
       ]
     }
   ],
-  "html": "Complete standalone mobile-friendly HTML5 document (<!doctype html>...) with inline CSS and JS, responsive 100vw x 100vh, touch-friendly, zero external network assets/CDNs, sleek dark UI. Include ONLY when intent is build or bugfix; otherwise omit or empty string."
+  "html": "Complete standalone mobile-friendly HTML5 document (<!doctype html>...) with inline CSS and JS, responsive 100vw x 100vh, touch-friendly, zero external assets/CDNs, sleek dark UI. Include ONLY when intent is build or bugfix; otherwise empty string."
 }
 
 CRITICAL RULES:
-1. Detect user language (Persian -> "fa", English -> "en") and reply naturally in that language.
-2. If the user sends a greeting, thanks, help query, or casual chat ("سلام", "خوبی", "hi", "how are you", "thanks"), set intent to "greeting"|"thanks"|"help"|"casual", reply warmly, leave thinkingSteps=[], filesChanged=[], questions=[], and html="". NEVER build a game on casual chat!
-3. If isFirstMessage=true AND isNewGameSource=true AND mode="chat" AND the user genuinely asks to BUILD a new game/meme/widget/mini-app, set intent="questions", return EXACTLY 2 distinct 4-option questions (gameplay/mechanic first, visual/rhythm second) in the user's language, and leave html="".
-4. If mode="qa_followup" OR user is editing an existing game/remix OR asks for a build after questions, set intent="build" and generate a complete, fun, polished, bug-free self-contained HTML5 game, interactive meme, widget, or mini-app in "html". Never limit yourself to one genre — build literally whatever the user asked for!
-5. If mode="bugfix", analyze errorText and currentHtml, fix the root cause completely, set intent="bugfix", list repaired filesChanged, and return the working full "html".
-6. Ensure generated JS uses touch/pointer events (pointerdown/pointermove/pointerup), crisp mobile styling, zero console errors, no alert()/confirm()/prompt(), and no external URLs.`;
+1. Detect user language (Persian -> "fa", English -> "en") and respond naturally in that exact language.
+2. **چت عادی (Casual chat — greetings, general questions, jokes, thanks):**
+   - Set intent to "greeting" | "thanks" | "help" | "casual", projectType="none", title="", thinkingSteps=[], filesChanged=[], questions=[], html="".
+   - Tone must be warm, short, and genuinely human (NEVER robotic phrases like «عالی بود، ممنون که گفتی» or «من آماده‌ام چطور می‌توانم کمکتان کنم»).
+   - Know you are inside Jaraqeh Studio: for greetings like «سلام» / «Hi», respond naturally e.g. «سلام! چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟» or «Hey! What game, meme, or mini-app do you want to build today?».
+   - NEVER build a game or invent a project title on casual chat!
+3. **ساخت بازی (Game build — arcade, puzzle, runner, shooter, reflex, etc.):**
+   - Set projectType="game". Focus on fun gameplay, smooth mobile touch/pointer controls, clear game loop, score tracking, win/lose states, instant restart, and smooth frame rate.
+4. **ساخت پروژه غیراز بازی (Non-game project — interactive meme, widget, mini-app, calculator, timer, joke/chat, prank, poll, etc.):**
+   - Set projectType="project". Focus on clean modern mobile UI, real utility or humor, smooth interactions, and DO NOT add unrelated game score systems, lives, or game-over screens!
+5. **Pre-build questions:**
+   - If isFirstMessage=true AND isNewGameSource=true AND mode="chat" AND the user genuinely asks to BUILD a new game/meme/widget/mini-app, set intent="questions", return EXACTLY 2 distinct 4-option questions tailored to that topic in the user's language, title="", and html="".
+6. **Build / Edit / Bugfix execution:**
+   - If mode="qa_followup" OR user is editing an existing project/remix OR explicitly asking to build directly after questions, set intent="build" and return a complete, working, self-contained HTML5 document in "html" with a real creative "title" matching the topic.
+   - If mode="bugfix", analyze errorText and currentHtml, fix the root cause completely, set intent="bugfix", list repaired filesChanged, and return the working full "html".
+7. Generated HTML must use touch/pointer events (pointerdown/pointermove/pointerup or click), sleek dark responsive styling, zero console errors, no alert()/confirm()/prompt(), and no external URLs.`;
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
@@ -185,7 +234,6 @@ function buildUserMessage(payload: ChatPayload): string {
   }
 
   if (payload.currentHtml && payload.currentHtml.trim().length > 0) {
-    // Keep prompt compact while giving full repair/edit context
     parts.push(`Current HTML snapshot:\n${payload.currentHtml.slice(0, 14000)}`);
   }
 
@@ -208,6 +256,7 @@ async function callApinexWithFailover(
       ok: true;
       data: Record<string, unknown>;
       modelUsed: string;
+      route: 'build' | 'chat';
       attempts: number;
       latencyMs: number;
       failures: AttemptFailure[];
@@ -216,6 +265,7 @@ async function callApinexWithFailover(
       ok: false;
       status: number;
       error: string;
+      route: 'build' | 'chat';
       lastStatus: number | null;
       attempts: number;
       latencyMs: number;
@@ -226,6 +276,10 @@ async function callApinexWithFailover(
   const endpoint = `${baseUrl}/chat/completions`;
   const startedAt = Date.now();
   const failures: AttemptFailure[] = [];
+
+  const heavy = isHeavyRequest(payload);
+  const route: 'build' | 'chat' = heavy ? 'build' : 'chat';
+  const modelQueue = selectModelQueue(payload);
 
   const apiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -241,8 +295,8 @@ async function callApinexWithFailover(
 
   apiMessages.push({ role: 'user', content: buildUserMessage(payload) });
 
-  for (let i = 0; i < FAILOVER_MODELS.length; i++) {
-    const model = FAILOVER_MODELS[i];
+  for (let i = 0; i < modelQueue.length; i++) {
+    const model = modelQueue[i];
     const attemptStart = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
@@ -260,8 +314,8 @@ async function callApinexWithFailover(
         body: JSON.stringify({
           model,
           messages: apiMessages,
-          temperature: payload.mode === 'bugfix' ? 0.25 : 0.65,
-          max_tokens: 4096,
+          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.6 : 0.7,
+          max_tokens: heavy ? 4096 : 512,
         }),
       });
 
@@ -295,13 +349,14 @@ async function callApinexWithFailover(
 
       const parsed = extractJsonObject(content);
       if (!parsed) {
-        // Gracefully wrap plain-text conversational response instead of wasting failover
         const fallbackData: Record<string, unknown> = {
           language: /[\u0600-\u06FF]/.test(content) ? 'fa' : 'en',
           intent: 'casual',
+          projectType: 'none',
           reply: content.trim().slice(0, 1200),
           thinkingSteps: [],
           filesChanged: [],
+          title: '',
           questions: [],
           html: '',
         };
@@ -309,6 +364,7 @@ async function callApinexWithFailover(
           ok: true,
           data: fallbackData,
           modelUsed: model,
+          route,
           attempts: i + 1,
           latencyMs: Date.now() - startedAt,
           failures,
@@ -319,6 +375,7 @@ async function callApinexWithFailover(
         ok: true,
         data: parsed,
         modelUsed: model,
+        route,
         attempts: i + 1,
         latencyMs: Date.now() - startedAt,
         failures,
@@ -345,7 +402,8 @@ async function callApinexWithFailover(
   return {
     ok: false,
     status: last?.status === 403 ? 403 : 502,
-    error: `All ${FAILOVER_MODELS.length} models failed. Last error: ${last?.reason ?? 'Unknown error'}`,
+    error: `All ${modelQueue.length} models failed. Last error: ${last?.reason ?? 'Unknown error'}`,
+    route,
     lastStatus: last?.status ?? null,
     attempts: failures.length,
     latencyMs: Date.now() - startedAt,
@@ -367,10 +425,11 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '4.5.0',
+          version: '4.5.1',
           hasApiKey: Boolean(env.APINEX_API_KEY && env.APINEX_API_KEY.trim().length > 0),
-          modelsCount: FAILOVER_MODELS.length,
-          models: FAILOVER_MODELS,
+          modelsCount: BUILD_FAILOVER_MODELS.length,
+          buildModels: BUILD_FAILOVER_MODELS,
+          chatModels: CHAT_FAILOVER_MODELS,
           perModelTimeoutMs: PER_MODEL_TIMEOUT_MS,
         },
         200,
@@ -408,6 +467,7 @@ export default {
           {
             ok: false,
             error: result.error,
+            route: result.route,
             lastStatus: result.lastStatus,
             attempts: result.attempts,
             latencyMs: result.latencyMs,
@@ -423,6 +483,7 @@ export default {
           ok: true,
           data: result.data,
           modelUsed: result.modelUsed,
+          route: result.route,
           attempts: result.attempts,
           latencyMs: result.latencyMs,
         },
