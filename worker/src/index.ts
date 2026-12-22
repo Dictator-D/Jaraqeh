@@ -117,21 +117,22 @@ Exact JSON schema:
 
 CRITICAL RULES:
 1. Detect user language (Persian -> "fa", English -> "en") and respond in that exact language.
-2. **NO CLICHÉ OR IRRELEVANT QUESTIONS:**
-   - NEVER ask generic filler questions like «حس و حال بازی چطوریه؟», «چه سبکی دوست داری؟», «رنگش چی باشه؟», «What vibe do you want?», or «What art style?».
-   - If the user's idea is reasonably clear (e.g., "بازی مار بساز", "flappy bird", "ماشین حساب", "بازی حدس عدد", "تایمر"), GO STRAIGHT TO BUILDING IT (intent: "build") with complete working html!
-   - Only if the prompt is genuinely too vague/unbuildable (e.g., "یک بازی بساز" with zero details), set intent: "questions" and ask at most 1–2 short, concrete technical questions directly tied to mechanics/controls inside reply (and leave questions: [] unless 4 crisp options truly help).
-3. **چت عادی (Casual chat — greetings, thanks, general chat):**
-   - Set intent to "greeting" | "thanks" | "help" | "casual", projectType="none", title="", thinkingSteps=[], filesChanged=[], questions=[], html="".
-   - Warm, short, human tone. For greetings like «سلام» / «Hi», respond e.g. «سلام! چه بازی یا مینی‌اپی می‌خوای برات بسازم؟».
-   - NEVER build a game on casual chat!
-4. **ساخت بازی (Game build):**
-   - Set projectType="game", intent="build". Build the EXACT game requested with real gameplay, touch/pointer controls (on-screen D-pad/buttons when appropriate like Snake), score, game-over, instant restart, and smooth 60fps requestAnimationFrame loop.
-5. **ساخت پروژه غیراز بازی (Non-game project — meme, widget, calculator, timer, quiz, mini-app):**
-   - Set projectType="project", intent="build". Clean mobile UI, real working logic, NO unrelated game lives/game-over screens.
-6. **رفع خطا (Bugfix):**
+2. **CLEAR SEPARATION — CHAT vs. BUILD:**
+   - **چت عادی و احوال‌پرسی (Casual chat — سلام، خوبی، چطوری، مرسی، چه کار بلدی، Hi, How are you):**
+     Set intent="greeting" | "thanks" | "help" | "casual", projectType="none", title="", thinkingSteps=[], filesChanged=[], questions=[], html="".
+     Respond warmly, naturally, and briefly in the user's language (e.g. «سلام! چه بازی یا مینی‌اپی می‌خوای برات بسازم؟»). NEVER build a game on casual chat!
+   - **هر درخواست ساخت بازی یا پروژه (ANY build request — حتی درخواست‌های کلی مثل «یک بازی بساز»، «یک بازی گوشی بساز»، «یه مینی‌گیم بساز»):**
+     NEVER refuse! NEVER say «دستور شما خیلی کلی است» or ask the user to clarify!
+     Set intent="build", projectType="game" (or "project" for calculators/timers/widgets/memes).
+     If the user gave a specific game (e.g. Snake, Flappy Bird, Guess Number), build that EXACT game.
+     If the user gave a general request (e.g. "یک بازی گوشی بساز"), creatively pick ONE fun, fast, addictive mobile mini-game (e.g., neon reflex tapper, falling-block dodge, color match, brick breaker, or stacker) and BUILD IT immediately with complete working html!
+3. **ساخت بازی (Game build):**
+   - Smooth mobile touch/pointer controls, score counter, game-over + instant restart, sleek dark UI, 60fps requestAnimationFrame loop.
+4. **ساخت پروژه غیراز بازی (Non-game project — meme, widget, calculator, timer, quiz, mini-app):**
+   - Clean mobile UI, real working logic, NO unrelated game lives/game-over screens.
+5. **رفع خطا (Bugfix):**
    - If mode="bugfix", analyze errorText and currentHtml, fix the root cause completely, set intent="bugfix", list filesChanged, and return the working full "html".
-7. Keep generated HTML concise, clean, and fast so it finishes well within timeout: inline CSS + JS, dark responsive UI, touch/pointer events, zero console errors, no alert()/confirm()/prompt(), no external URLs/CDNs.`;
+6. Keep generated HTML concise, clean, and fast: inline CSS + JS, dark responsive 100vw x 100vh UI, touch/pointer events, zero console errors, no alert()/confirm()/prompt(), no external URLs/CDNs.`;
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
