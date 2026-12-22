@@ -12,7 +12,6 @@ import {
 } from '../services/agentChatService';
 import {
   applyPreBuildAnswers,
-  preBuildQuestionService,
   type PreBuildOption,
   type PreBuildQuestion,
   type PromptLanguage,
@@ -70,7 +69,7 @@ export interface EditorSubmitPayload {
 
 interface ChatMessage {
   id: string;
-  role: 'user' | 'agent' | 'thinking' | 'bug';
+  role: 'user' | 'agent' | 'thinking' | 'bug' | 'error';
   text: string;
   thinkingSteps?: string[];
   activeStepIndex?: number;
@@ -79,6 +78,8 @@ interface ChatMessage {
   attempts?: number;
   latencyMs?: number;
   notice?: string;
+  retryText?: string;
+  retryOptions?: { forceBugFix?: boolean; errorText?: string };
   previewCard?: {
     title: string;
     coverImage?: string;
@@ -380,6 +381,7 @@ export const GameEditorView = memo(function GameEditorView({
       if (!text && !forceBugFix) return;
 
       const userText = text || 'رفع خطا و اصلاح بازی';
+      const liveThinkId = `live-think-${Date.now()}`;
       setInput('');
       setIsThinking(true);
       soundService.playTick();
@@ -387,6 +389,11 @@ export const GameEditorView = memo(function GameEditorView({
       setMessages((prev) => [
         ...prev,
         { id: `user-${Date.now()}`, role: 'user', text: userText },
+        {
+          id: liveThinkId,
+          role: 'thinking',
+          text: 'دارم فکر می‌کنم و دنبال یک سرور معتبر می‌گردم...',
+        },
       ]);
 
       const response = await agentChatService.respond({
@@ -404,17 +411,34 @@ export const GameEditorView = memo(function GameEditorView({
         history: buildCompactHistory(),
       });
 
-      if (response.shouldAskPreBuildQuestions && !forceBugFix) {
-        const qa = response.customQuestions
-          ? { language: response.language, questions: response.customQuestions }
-          : await preBuildQuestionService.generateQuestions({
-              promptText: userText,
-              source: target.source === 'remix' ? 'remix' : 'studio',
-              engineId,
-              gameTitle: title || target.title,
-            });
-        setQaLang(qa.language);
-        setQaQuestions(qa.questions);
+      // Remove the live waiting bubble once the Worker returns
+      setMessages((prev) => prev.filter((m) => m.id !== liveThinkId));
+
+      if (response.ok === false || response.intent === 'error') {
+        setIsThinking(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'error',
+            text:
+              response.errorMessage ||
+              response.reply ||
+              'ارتباط با سرور هوش مصنوعی برقرار نشد. لطفاً دوباره تلاش کن.',
+            retryText: userText,
+            retryOptions: options,
+          },
+        ]);
+        return;
+      }
+
+      if (
+        response.shouldAskPreBuildQuestions &&
+        response.customQuestions &&
+        !forceBugFix
+      ) {
+        setQaLang(response.language);
+        setQaQuestions(response.customQuestions);
         setPendingBuildResponse(response);
         setPendingPromptText(userText);
         setQaOpen(true);
@@ -577,6 +601,16 @@ export const GameEditorView = memo(function GameEditorView({
       answer: answers[idx]?.label ?? (qaLang === 'fa' ? 'رد شده (پیش‌فرض)' : 'Skipped (default)'),
     }));
 
+    const liveThinkId = `live-qa-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: liveThinkId,
+        role: 'thinking',
+        text: 'دارم فکر می‌کنم و دنبال یک سرور معتبر می‌گردم...',
+      },
+    ]);
+
     // Try real Worker qa_followup to generate tailored full HTML5 app
     const workerRes = await agentChatService.respond({
       gameId: target.id,
@@ -592,6 +626,26 @@ export const GameEditorView = memo(function GameEditorView({
       history: buildCompactHistory(),
     });
 
+    setMessages((prev) => prev.filter((m) => m.id !== liveThinkId));
+
+    if (workerRes.ok === false || workerRes.intent === 'error') {
+      setIsThinking(false);
+      setPendingBuildResponse(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'error',
+          text:
+            workerRes.errorMessage ||
+            workerRes.reply ||
+            'ارتباط با سرور هوش مصنوعی برقرار نشد. لطفاً دوباره تلاش کن.',
+          retryText: pendingPromptText || title || target.title,
+        },
+      ]);
+      return;
+    }
+
     const mergedLocal = applyPreBuildAnswers(pendingBuildResponse?.nextConfig ?? config, answers);
     setPendingBuildResponse(null);
 
@@ -604,7 +658,7 @@ export const GameEditorView = memo(function GameEditorView({
       ...workerRes,
       nextConfig: mergedLocal.config,
       changesSummary: [...workerRes.changesSummary, ...mergedLocal.summaries],
-      attachPreviewCard: true,
+      attachPreviewCard: false,
       shouldAskPreBuildQuestions: false,
     };
     streamAgentResponse(enriched, pendingPromptText);
@@ -781,6 +835,33 @@ export const GameEditorView = memo(function GameEditorView({
                           <div className="mt-2.5 text-[11px] font-bold text-[#30D158]">
                             برای بررسی و رفع ارسال شد
                           </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (msg.role === 'error') {
+                  return (
+                    <div key={msg.id} className="micro-pop flex justify-end">
+                      <div className="w-full max-w-[90%] rounded-[20px] border border-[#FF9F0A]/35 bg-[#1B1308] p-3.5">
+                        <div className="text-[12.5px] font-semibold leading-relaxed text-[#FFD68A]">
+                          {msg.text}
+                        </div>
+                        {msg.retryText && (
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => {
+                              const rt = msg.retryText!;
+                              const opts = msg.retryOptions;
+                              setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+                              void sendMessage(rt, opts);
+                            }}
+                            className="mt-3 h-9 rounded-full bg-white px-4 text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-50 will-change-transform"
+                          >
+                            تلاش مجدد
+                          </button>
                         )}
                       </div>
                     </div>

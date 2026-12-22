@@ -12,7 +12,8 @@ export type AgentIntent =
   | 'casual'
   | 'questions'
   | 'bugfix'
-  | 'build';
+  | 'build'
+  | 'error';
 
 export type ThinkingCategory =
   | 'physics'
@@ -43,6 +44,8 @@ export interface AgentChatRequest {
 }
 
 export interface AgentChatResponse {
+  ok?: boolean;
+  errorMessage?: string;
   language: PromptLanguage;
   intent: AgentIntent;
   reply: string;
@@ -518,25 +521,41 @@ function normalizeWorkerQuestions(
 }
 
 export const workerAgentChatAdapter: AgentChatAdapter = {
-  name: 'jaraqeh-cloudflare-worker-v4.5',
+  name: 'jaraqeh-cloudflare-worker-v4.6',
   async respond(request: AgentChatRequest): Promise<AgentChatResponse> {
     const workerBase = getWorkerBaseUrl();
     const lang = detectPromptLanguage(request.messageText);
 
+    const makeError = (
+      errorMessage: string,
+      extra?: { attempts?: number; latencyMs?: number }
+    ): AgentChatResponse => ({
+      ok: false,
+      errorMessage,
+      language: lang,
+      intent: 'error',
+      reply: errorMessage,
+      thinkingSteps: [],
+      modifiedFiles: [],
+      changesSummary: [],
+      shouldAskPreBuildQuestions: false,
+      attachPreviewCard: false,
+      providerName: this.name,
+      attempts: extra?.attempts,
+      latencyMs: extra?.latencyMs,
+    });
+
     if (!workerBase) {
-      const local = await localAgentChatAdapter.respond(request);
-      return {
-        ...local,
-        notice:
-          lang === 'fa'
-            ? 'آدرس سرور هوش مصنوعی هنوز تنظیم نشده؛ فعلاً از موتور داخلی استفاده شد.'
-            : 'Worker URL is not configured yet; using the built-in local engine.',
-      };
+      return makeError(
+        lang === 'fa'
+          ? 'آدرس سرور هوش مصنوعی تنظیم نشده است. لطفاً دوباره تلاش کنید.'
+          : 'AI Worker URL is not configured.'
+      );
     }
 
     const controller = new AbortController();
-    // Generous outer timeout to accommodate up to 7 models × 4.5s each on worst-case failover
-    const timer = window.setTimeout(() => controller.abort(), 34000);
+    // Up to 7 models × 4s each on worst-case failover + buffer
+    const timer = window.setTimeout(() => controller.abort(), 32000);
     try {
       const res = await fetch(`${workerBase}/api/chat`, {
         method: 'POST',
@@ -564,6 +583,7 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
         ok?: boolean;
         error?: string;
         code?: string;
+        lastStatus?: number | null;
         modelUsed?: string;
         attempts?: number;
         latencyMs?: number;
@@ -571,16 +591,32 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
       } | null;
 
       if (!res.ok || !payload?.ok || !payload.data) {
-        const local = await localAgentChatAdapter.respond(request);
-        const errHint =
-          payload?.code === 'MISSING_API_KEY'
-            ? lang === 'fa'
-              ? 'کلید APINEX_API_KEY هنوز در Secrets کلادفلر تنظیم نشده؛ فعلاً موتور داخلی فعال است.'
-              : 'APINEX_API_KEY is not set in Worker Secrets yet; using local engine.'
-            : lang === 'fa'
-              ? `سرور هوش مصنوعی موقتاً در دسترس نبود (${payload?.error || `HTTP ${res.status}`}).`
-              : `AI worker unavailable (${payload?.error || `HTTP ${res.status}`}).`;
-        return { ...local, notice: errHint };
+        let errMsg: string;
+        if (payload?.code === 'MISSING_API_KEY') {
+          errMsg =
+            lang === 'fa'
+              ? 'کلید APINEX_API_KEY روی Cloudflare Worker تنظیم نشده است.'
+              : 'APINEX_API_KEY is not configured in Cloudflare Worker Secrets.';
+        } else if (payload?.lastStatus === 429 || res.status === 429) {
+          errMsg =
+            lang === 'fa'
+              ? 'محدودیت نرخ درخواست (HTTP 429) فعال شده است. چند ثانیه صبر کن و دوباره تلاش کن.'
+              : 'Rate limit exceeded (HTTP 429). Please wait a moment and retry.';
+        } else if (payload?.lastStatus === 402) {
+          errMsg =
+            lang === 'fa'
+              ? 'مدل‌های انتخاب‌شده نیاز به اشتراک دارند (HTTP 402). لطفاً چند لحظه بعد دوباره تلاش کن.'
+              : 'Available models returned HTTP 402 (subscription required).';
+        } else {
+          errMsg =
+            lang === 'fa'
+              ? `هیچ‌کدام از سرورهای هوش مصنوعی پاسخ ندادند (${payload?.error || `HTTP ${res.status}`}).`
+              : `No AI model responded (${payload?.error || `HTTP ${res.status}`}).`;
+        }
+        return makeError(errMsg, {
+          attempts: payload?.attempts,
+          latencyMs: payload?.latencyMs,
+        });
       }
 
       const d = payload.data;
@@ -613,6 +649,7 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
       const customQuestions = normalizeWorkerQuestions(d.questions, resLang);
 
       return {
+        ok: true,
         language: resLang,
         intent,
         reply: typeof d.reply === 'string' && d.reply.trim() ? d.reply.trim() : '',
@@ -630,15 +667,17 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
         latencyMs: payload.latencyMs,
         providerName: this.name,
       };
-    } catch {
-      const local = await localAgentChatAdapter.respond(request);
-      return {
-        ...local,
-        notice:
-          lang === 'fa'
-            ? 'ارتباط با سرور هوش مصنوعی برقرار نشد؛ پاسخ با موتور داخلی انجام شد.'
-            : 'Could not reach AI Worker; responded via local engine.',
-      };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return makeError(
+        isTimeout
+          ? lang === 'fa'
+            ? 'زمان پاسخ‌گویی تمام مدل‌ها به پایان رسید. دوباره تلاش کن.'
+            : 'All model attempts timed out. Please retry.'
+          : lang === 'fa'
+            ? 'ارتباط با سرور هوش مصنوعی برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.'
+            : 'Could not reach the AI Worker. Check your connection and retry.'
+      );
     } finally {
       window.clearTimeout(timer);
     }

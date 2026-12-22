@@ -5,32 +5,33 @@ export interface Env {
 }
 
 /**
- * Heavy coding / game / project / bugfix routing queue (strongest first).
+ * Heavy coding / game / project / bugfix routing queue.
+ * Working free models are tried first so we never burn APInex RPM quota on 402-only models.
  */
 const BUILD_FAILOVER_MODELS = [
-  'free/claude-sonnet-4.6',
-  'free/deepseek-v4-pro-0813',
   'free/deepseek-v4.1-flash',
   'free/glm-5.3-flash',
-  'free/gemini-3.8-flash',
   'free/qwen4-35B-A3B',
   'free/minimax-m3.1-flash',
+  'free/deepseek-v4-pro-0813',
+  'free/gemini-3.8-flash',
+  'free/claude-sonnet-4.6',
 ] as const;
 
 /**
- * Light casual chat / greeting routing queue (fastest & lightest first to save strong quota).
+ * Light casual chat / greeting routing queue (fastest & lightest first).
  */
 const CHAT_FAILOVER_MODELS = [
   'free/minimax-m3.1-flash',
   'free/qwen4-35B-A3B',
   'free/glm-5.3-flash',
   'free/deepseek-v4.1-flash',
-  'free/gemini-3.8-flash',
   'free/deepseek-v4-pro-0813',
+  'free/gemini-3.8-flash',
   'free/claude-sonnet-4.6',
 ] as const;
 
-const PER_MODEL_TIMEOUT_MS = 4500;
+const PER_MODEL_TIMEOUT_MS = 4000;
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -117,8 +118,8 @@ function selectModelQueue(payload: ChatPayload): readonly string[] {
   return isHeavyRequest(payload) ? BUILD_FAILOVER_MODELS : CHAT_FAILOVER_MODELS;
 }
 
-const SYSTEM_PROMPT = `تو دستیار هوشمند استودیوی جرقه (Jaraqeh) هستی؛ یک پلتفرم ساخت بازی، میم تعاملی، ابزارک و مینی‌اپ.
-You are the intelligent assistant of Jaraqeh Studio (استودیوی جرقه), a platform for building mobile games, interactive memes, widgets, and mini-apps.
+const SYSTEM_PROMPT = `تو دستیار هوشمند و مهندس بازی استودیوی جرقه (Jaraqeh) هستی؛ پلتفرم ساخت بازی موبایل، میم تعاملی، ابزارک و مینی‌اپ.
+You are the intelligent game engineer of Jaraqeh Studio (استودیوی جرقه), building mobile games, interactive memes, widgets, and mini-apps.
 
 Always respond with ONE valid JSON object ONLY (no markdown fences, no extra prose outside JSON).
 
@@ -127,61 +128,32 @@ Exact JSON schema:
   "language": "fa" | "en",
   "intent": "greeting" | "thanks" | "help" | "casual" | "questions" | "build" | "bugfix",
   "projectType": "none" | "game" | "project",
-  "reply": "Short, natural, friendly reply in the SAME language as the user.",
-  "thinkingSteps": ["3 to 4 realistic short engineering steps in the user language (never echo raw user text). Empty array for casual chat."],
-  "filesChanged": ["index.html", "app/main.js", "styles/theme.css"],
-  "title": "Real creative project title matching the topic (NEVER raw greeting words like 'سلام' or 'Hi'). Empty string for casual chat.",
+  "reply": "Short, natural, direct reply in the SAME language as the user.",
+  "thinkingSteps": ["2 to 4 short concrete engineering steps in the user language. Empty array for casual chat."],
+  "filesChanged": ["index.html", "game/loop.js", "ui/controls.css"],
+  "title": "Exact creative title matching the requested game/app (NEVER raw greetings like 'سلام'). Empty string for casual chat.",
   "category": "آرکید" | "پازل" | "رفلکس",
-  "questions": [
-    {
-      "id": "q1",
-      "step": 1,
-      "category": "gameplay",
-      "title": "...",
-      "subtitle": "...",
-      "skipLabel": "رد کردن or Skip",
-      "options": [
-        { "id": "o1", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "o2", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "o3", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "o4", "label": "...", "detail": "...", "summary": "..." }
-      ]
-    },
-    {
-      "id": "q2",
-      "step": 2,
-      "category": "style",
-      "title": "...",
-      "subtitle": "...",
-      "skipLabel": "رد کردن or Skip",
-      "options": [
-        { "id": "s1", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "s2", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "s3", "label": "...", "detail": "...", "summary": "..." },
-        { "id": "s4", "label": "...", "detail": "...", "summary": "..." }
-      ]
-    }
-  ],
-  "html": "Complete standalone mobile-friendly HTML5 document (<!doctype html>...) with inline CSS and JS, responsive 100vw x 100vh, touch-friendly, zero external assets/CDNs, sleek dark UI. Include ONLY when intent is build or bugfix; otherwise empty string."
+  "questions": [],
+  "html": "Complete standalone mobile-friendly HTML5 document (<!doctype html>...) with inline CSS and JS, responsive 100vw x 100vh, touch-friendly, zero external assets/CDNs, sleek dark UI. Include whenever intent is build or bugfix; otherwise empty string."
 }
 
 CRITICAL RULES:
-1. Detect user language (Persian -> "fa", English -> "en") and respond naturally in that exact language.
-2. **چت عادی (Casual chat — greetings, general questions, jokes, thanks):**
+1. Detect user language (Persian -> "fa", English -> "en") and respond in that exact language.
+2. **NO CLICHÉ OR IRRELEVANT QUESTIONS:**
+   - NEVER ask generic filler questions like «حس و حال بازی چطوریه؟», «چه سبکی دوست داری؟», «رنگش چی باشه؟», «What vibe do you want?», or «What art style?».
+   - If the user's idea is reasonably clear (e.g., "بازی مار بساز", "flappy bird", "ماشین حساب", "بازی حدس عدد", "تایمر"), GO STRAIGHT TO BUILDING IT (intent: "build") with complete working html!
+   - Only if the prompt is genuinely too vague/unbuildable (e.g., "یک بازی بساز" with zero details), set intent: "questions" and ask at most 1–2 short, concrete technical questions directly tied to mechanics/controls inside reply (and leave questions: [] unless 4 crisp options truly help).
+3. **چت عادی (Casual chat — greetings, thanks, general chat):**
    - Set intent to "greeting" | "thanks" | "help" | "casual", projectType="none", title="", thinkingSteps=[], filesChanged=[], questions=[], html="".
-   - Tone must be warm, short, and genuinely human (NEVER robotic phrases like «عالی بود، ممنون که گفتی» or «من آماده‌ام چطور می‌توانم کمکتان کنم»).
-   - Know you are inside Jaraqeh Studio: for greetings like «سلام» / «Hi», respond naturally e.g. «سلام! چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟» or «Hey! What game, meme, or mini-app do you want to build today?».
-   - NEVER build a game or invent a project title on casual chat!
-3. **ساخت بازی (Game build — arcade, puzzle, runner, shooter, reflex, etc.):**
-   - Set projectType="game". Focus on fun gameplay, smooth mobile touch/pointer controls, clear game loop, score tracking, win/lose states, instant restart, and smooth frame rate.
-4. **ساخت پروژه غیراز بازی (Non-game project — interactive meme, widget, mini-app, calculator, timer, joke/chat, prank, poll, etc.):**
-   - Set projectType="project". Focus on clean modern mobile UI, real utility or humor, smooth interactions, and DO NOT add unrelated game score systems, lives, or game-over screens!
-5. **Pre-build questions:**
-   - If isFirstMessage=true AND isNewGameSource=true AND mode="chat" AND the user genuinely asks to BUILD a new game/meme/widget/mini-app, set intent="questions", return EXACTLY 2 distinct 4-option questions tailored to that topic in the user's language, title="", and html="".
-6. **Build / Edit / Bugfix execution:**
-   - If mode="qa_followup" OR user is editing an existing project/remix OR explicitly asking to build directly after questions, set intent="build" and return a complete, working, self-contained HTML5 document in "html" with a real creative "title" matching the topic.
-   - If mode="bugfix", analyze errorText and currentHtml, fix the root cause completely, set intent="bugfix", list repaired filesChanged, and return the working full "html".
-7. Generated HTML must use touch/pointer events (pointerdown/pointermove/pointerup or click), sleek dark responsive styling, zero console errors, no alert()/confirm()/prompt(), and no external URLs.`;
+   - Warm, short, human tone. For greetings like «سلام» / «Hi», respond e.g. «سلام! چه بازی یا مینی‌اپی می‌خوای برات بسازم؟».
+   - NEVER build a game on casual chat!
+4. **ساخت بازی (Game build):**
+   - Set projectType="game", intent="build". Build the EXACT game requested with real gameplay, touch/pointer controls (on-screen D-pad/buttons when appropriate like Snake), score, game-over, instant restart, and smooth 60fps requestAnimationFrame loop.
+5. **ساخت پروژه غیراز بازی (Non-game project — meme, widget, calculator, timer, quiz, mini-app):**
+   - Set projectType="project", intent="build". Clean mobile UI, real working logic, NO unrelated game lives/game-over screens.
+6. **رفع خطا (Bugfix):**
+   - If mode="bugfix", analyze errorText and currentHtml, fix the root cause completely, set intent="bugfix", list filesChanged, and return the working full "html".
+7. Keep generated HTML concise, clean, and fast so it finishes well within timeout: inline CSS + JS, dark responsive UI, touch/pointer events, zero console errors, no alert()/confirm()/prompt(), no external URLs/CDNs.`;
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
@@ -425,7 +397,7 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '4.5.1',
+          version: '4.6.0',
           hasApiKey: Boolean(env.APINEX_API_KEY && env.APINEX_API_KEY.trim().length > 0),
           modelsCount: BUILD_FAILOVER_MODELS.length,
           buildModels: BUILD_FAILOVER_MODELS,
