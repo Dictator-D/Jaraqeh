@@ -279,7 +279,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
           model: currentModel,
           messages: apiMessages,
           temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.45 : 0.7,
-          max_tokens: heavy ? 2000 : 280,
+          max_tokens: heavy ? 3200 : 280,
           stream: false,
         }),
       });
@@ -353,7 +353,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
       }
 
       const parsed = parseRawHtmlResponse(content, payload.message, payload.mode ?? 'chat');
-      if (!parsed.html || parsed.html.length < 120) {
+      if (!parsed.html || parsed.html.length < 200 || !/<\/html>/i.test(parsed.html)) {
         lastStatus = res.status;
         lastHttpStatus = 502;
         lastError = `مدل ${modelUsed} کد کامل HTML5 برنگرداند. دوباره تلاش کن.`;
