@@ -521,7 +521,7 @@ function normalizeWorkerQuestions(
 }
 
 export const workerAgentChatAdapter: AgentChatAdapter = {
-  name: 'jaraqeh-cloudflare-worker-v4.6',
+  name: 'jaraqeh-openrouter-worker-v5.0',
   async respond(request: AgentChatRequest): Promise<AgentChatResponse> {
     const workerBase = getWorkerBaseUrl();
     const lang = detectPromptLanguage(request.messageText);
@@ -554,7 +554,7 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
     }
 
     const controller = new AbortController();
-    // Match Worker 45s build timeout + small network buffer
+    // Match Worker 45s OpenRouter build timeout + network buffer
     const timer = window.setTimeout(() => controller.abort(), 48000);
     try {
       const res = await fetch(`${workerBase}/api/chat`, {
@@ -595,23 +595,23 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
         if (payload?.code === 'MISSING_API_KEY') {
           errMsg =
             lang === 'fa'
-              ? 'کلید APINEX_API_KEY روی Cloudflare Worker تنظیم نشده است.'
-              : 'APINEX_API_KEY is not configured in Cloudflare Worker Secrets.';
+              ? 'کلید OPENROUTER_API_KEY هنوز روی Cloudflare Worker Secrets تنظیم نشده است.'
+              : 'OPENROUTER_API_KEY is not configured in Cloudflare Worker Secrets.';
         } else if (payload?.lastStatus === 429 || res.status === 429) {
           errMsg =
             lang === 'fa'
-              ? 'محدودیت نرخ درخواست (HTTP 429) فعال شده است. چند ثانیه صبر کن و دوباره تلاش کن.'
-              : 'Rate limit exceeded (HTTP 429). Please wait a moment and retry.';
-        } else if (payload?.lastStatus === 402) {
+              ? 'محدودیت نرخ درخواست OpenRouter (HTTP 429) فعال شده است. چند لحظه صبر کن و دوباره تلاش کن.'
+              : 'OpenRouter rate limit exceeded (HTTP 429). Please wait a moment and retry.';
+        } else if (payload?.lastStatus === 401 || res.status === 401) {
           errMsg =
             lang === 'fa'
-              ? 'مدل‌های انتخاب‌شده نیاز به اشتراک دارند (HTTP 402). لطفاً چند لحظه بعد دوباره تلاش کن.'
-              : 'Available models returned HTTP 402 (subscription required).';
+              ? 'کلید OPENROUTER_API_KEY نامعتبر است یا دسترسی ندارد (HTTP 401).'
+              : 'OPENROUTER_API_KEY is invalid or unauthorized (HTTP 401).';
         } else {
           errMsg =
             lang === 'fa'
-              ? `هیچ‌کدام از سرورهای هوش مصنوعی پاسخ ندادند (${payload?.error || `HTTP ${res.status}`}).`
-              : `No AI model responded (${payload?.error || `HTTP ${res.status}`}).`;
+              ? `سرور هوش مصنوعی پاسخ معتبری نداد (${payload?.error || `HTTP ${res.status}`}).`
+              : `AI server failed (${payload?.error || `HTTP ${res.status}`}).`;
         }
         return makeError(errMsg, {
           attempts: payload?.attempts,
