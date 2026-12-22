@@ -9,7 +9,7 @@ export interface Env {
  */
 const LOCKED_MODEL = 'free/deepseek-v4.1-flash';
 
-const REQUEST_TIMEOUT_MS = 22000;
+const REQUEST_TIMEOUT_MS = 45000;
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -264,8 +264,8 @@ async function callApinexWithFailover(
         body: JSON.stringify({
           model,
           messages: apiMessages,
-          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.6 : 0.7,
-          max_tokens: heavy ? 4096 : 512,
+          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.55 : 0.7,
+          max_tokens: heavy ? 2200 : 512,
         }),
       });
 

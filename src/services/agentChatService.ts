@@ -554,8 +554,8 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
     }
 
     const controller = new AbortController();
-    // Up to 7 models × 4s each on worst-case failover + buffer
-    const timer = window.setTimeout(() => controller.abort(), 32000);
+    // Match Worker 45s build timeout + small network buffer
+    const timer = window.setTimeout(() => controller.abort(), 48000);
     try {
       const res = await fetch(`${workerBase}/api/chat`, {
         method: 'POST',
