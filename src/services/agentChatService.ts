@@ -6,6 +6,7 @@ import { formatGameHandleTag } from './remixPromptAdapter';
 import { getWorkerBaseUrl } from './workerConfig';
 
 export type AgentIntent =
+  | 'chat'
   | 'greeting'
   | 'thanks'
   | 'help'
@@ -14,6 +15,15 @@ export type AgentIntent =
   | 'bugfix'
   | 'build'
   | 'error';
+
+export interface AgentActivityEvent {
+  id: string;
+  stage: 'client' | 'worker' | 'connect' | 'reasoning' | 'retry' | 'parse' | 'ready' | 'error';
+  status: 'active' | 'done' | 'warn' | 'error';
+  label: string;
+  detail?: string;
+  ts: number;
+}
 
 export type ThinkingCategory =
   | 'physics'
@@ -41,6 +51,7 @@ export interface AgentChatRequest {
   errorText?: string;
   qaAnswers?: Array<{ question: string; answer: string }>;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  onActivity?: (event: AgentActivityEvent) => void;
 }
 
 export interface AgentChatResponse {
@@ -521,10 +532,29 @@ function normalizeWorkerQuestions(
 }
 
 export const workerAgentChatAdapter: AgentChatAdapter = {
-  name: 'jaraqeh-openrouter-worker-v5.0',
+  name: 'jaraqeh-openrouter-sse-v5.1',
   async respond(request: AgentChatRequest): Promise<AgentChatResponse> {
     const workerBase = getWorkerBaseUrl();
     const lang = detectPromptLanguage(request.messageText);
+    const isFa = lang === 'fa';
+    let seq = 0;
+
+    const emit = (
+      stage: AgentActivityEvent['stage'],
+      status: AgentActivityEvent['status'],
+      label: string,
+      detail?: string
+    ) => {
+      seq += 1;
+      request.onActivity?.({
+        id: `${stage}-${Date.now()}-${seq}`,
+        stage,
+        status,
+        label,
+        detail,
+        ts: Date.now(),
+      });
+    };
 
     const makeError = (
       errorMessage: string,
@@ -545,84 +575,17 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
       latencyMs: extra?.latencyMs,
     });
 
-    if (!workerBase) {
-      return makeError(
-        lang === 'fa'
-          ? 'آدرس سرور هوش مصنوعی تنظیم نشده است. لطفاً دوباره تلاش کنید.'
-          : 'AI Worker URL is not configured.'
-      );
-    }
-
-    const controller = new AbortController();
-    // Generous outer timeout for OpenRouter Nemotron build + fallback
-    const timer = window.setTimeout(() => controller.abort(), 65000);
-    try {
-      const res = await fetch(`${workerBase}/api/chat`, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          mode: request.forceBugFix ? 'bugfix' : (request.mode ?? 'chat'),
-          message: request.messageText,
-          gameId: request.gameId,
-          gameTitle: request.gameTitle,
-          engineId: request.engineId,
-          currentHtml: request.currentHtml,
-          errorText: request.errorText,
-          isFirstMessage: request.isFirstMessage,
-          isNewGameSource: request.isNewGameSource,
-          qaAnswers: request.qaAnswers,
-          history: request.history,
-        }),
-      });
-
-      const payload = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-        code?: string;
-        lastStatus?: number | null;
-        modelUsed?: string;
-        attempts?: number;
-        latencyMs?: number;
-        data?: Record<string, unknown>;
-      } | null;
-
-      if (!res.ok || !payload?.ok || !payload.data) {
-        let errMsg: string;
-        if (payload?.code === 'MISSING_API_KEY') {
-          errMsg =
-            lang === 'fa'
-              ? 'کلید OPENROUTER_API_KEY هنوز روی Cloudflare Worker Secrets تنظیم نشده است.'
-              : 'OPENROUTER_API_KEY is not configured in Cloudflare Worker Secrets.';
-        } else if (payload?.lastStatus === 429 || res.status === 429) {
-          errMsg =
-            lang === 'fa'
-              ? 'محدودیت نرخ درخواست OpenRouter (HTTP 429) فعال شده است. چند لحظه صبر کن و دوباره تلاش کن.'
-              : 'OpenRouter rate limit exceeded (HTTP 429). Please wait a moment and retry.';
-        } else if (payload?.lastStatus === 401 || res.status === 401) {
-          errMsg =
-            lang === 'fa'
-              ? 'کلید OPENROUTER_API_KEY نامعتبر است یا دسترسی ندارد (HTTP 401).'
-              : 'OPENROUTER_API_KEY is invalid or unauthorized (HTTP 401).';
-        } else {
-          errMsg =
-            lang === 'fa'
-              ? `سرور هوش مصنوعی پاسخ معتبری نداد (${payload?.error || `HTTP ${res.status}`}).`
-              : `AI server failed (${payload?.error || `HTTP ${res.status}`}).`;
-        }
-        return makeError(errMsg, {
-          attempts: payload?.attempts,
-          latencyMs: payload?.latencyMs,
-        });
-      }
-
+    const mapSuccessPayload = (payload: {
+      modelUsed?: string;
+      attempts?: number;
+      latencyMs?: number;
+      data: Record<string, unknown>;
+    }): AgentChatResponse => {
       const d = payload.data;
       const resLang: PromptLanguage = d.language === 'en' ? 'en' : 'fa';
-      const rawIntent = String(d.intent ?? 'casual');
+      const rawIntent = String(d.intent ?? 'chat');
       const intent: AgentIntent =
+        rawIntent === 'chat' ||
         rawIntent === 'greeting' ||
         rawIntent === 'thanks' ||
         rawIntent === 'help' ||
@@ -631,7 +594,7 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
         rawIntent === 'bugfix' ||
         rawIntent === 'build'
           ? rawIntent
-          : 'casual';
+          : 'chat';
 
       const thinkingSteps = Array.isArray(d.thinkingSteps)
         ? d.thinkingSteps.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5)
@@ -667,17 +630,181 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
         latencyMs: payload.latencyMs,
         providerName: this.name,
       };
+    };
+
+    const formatHttpError = (
+      resStatus: number,
+      payload?: { error?: string; code?: string; lastStatus?: number | null } | null
+    ) => {
+      if (payload?.code === 'MISSING_API_KEY') {
+        return isFa
+          ? 'کلید OPENROUTER_API_KEY هنوز روی Cloudflare Worker Secrets تنظیم نشده است.'
+          : 'OPENROUTER_API_KEY is not configured in Cloudflare Worker Secrets.';
+      }
+      if (payload?.lastStatus === 429 || resStatus === 429) {
+        return isFa
+          ? 'محدودیت نرخ درخواست OpenRouter (HTTP 429) فعال شده است. چند لحظه صبر کن و دوباره تلاش کن.'
+          : 'OpenRouter rate limit exceeded (HTTP 429). Please wait a moment and retry.';
+      }
+      if (payload?.lastStatus === 401 || resStatus === 401) {
+        return isFa
+          ? 'کلید OPENROUTER_API_KEY نامعتبر است یا دسترسی ندارد (HTTP 401).'
+          : 'OPENROUTER_API_KEY is invalid or unauthorized (HTTP 401).';
+      }
+      return isFa
+        ? `سرور هوش مصنوعی پاسخ معتبری نداد (${payload?.error || `HTTP ${resStatus}`}).`
+        : `AI server failed (${payload?.error || `HTTP ${resStatus}`}).`;
+    };
+
+    if (!workerBase) {
+      const msg = isFa
+        ? 'آدرس سرور هوش مصنوعی تنظیم نشده است.'
+        : 'AI Worker URL is not configured.';
+      emit('error', 'error', msg);
+      return makeError(msg);
+    }
+
+    emit(
+      'client',
+      'active',
+      isFa ? 'ارسال درخواست به سرور واسط (jaraqeh-api)...' : 'Sending request to jaraqeh-api...'
+    );
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 90000);
+
+    try {
+      const res = await fetch(`${workerBase}/api/chat`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        body: JSON.stringify({
+          mode: request.forceBugFix ? 'bugfix' : (request.mode ?? 'chat'),
+          message: request.messageText,
+          gameId: request.gameId,
+          gameTitle: request.gameTitle,
+          engineId: request.engineId,
+          currentHtml: request.currentHtml,
+          errorText: request.errorText,
+          isFirstMessage: request.isFirstMessage,
+          isNewGameSource: request.isNewGameSource,
+          qaAnswers: request.qaAnswers,
+          history: request.history,
+        }),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+
+      // Real-time Server-Sent Events path
+      if (res.ok && contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalResponse: AgentChatResponse | null = null;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const blocks = buffer.split('\n\n');
+          buffer = blocks.pop() ?? '';
+
+          for (const block of blocks) {
+            if (!block.trim()) continue;
+            let evName = 'message';
+            const dataLines: string[] = [];
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) evName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length === 0) continue;
+            let parsed: Record<string, unknown> | null = null;
+            try {
+              parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+
+            if (evName === 'status') {
+              emit(
+                (parsed.stage as AgentActivityEvent['stage']) || 'connect',
+                (parsed.status as AgentActivityEvent['status']) || 'active',
+                typeof parsed.label === 'string' ? parsed.label : '',
+                typeof parsed.detail === 'string' ? parsed.detail : undefined
+              );
+            } else if (evName === 'error') {
+              const errMsg = formatHttpError(
+                typeof parsed.lastStatus === 'number' ? parsed.lastStatus : 502,
+                {
+                  error: typeof parsed.error === 'string' ? parsed.error : undefined,
+                  lastStatus: typeof parsed.lastStatus === 'number' ? parsed.lastStatus : null,
+                }
+              );
+              finalResponse = makeError(errMsg, {
+                attempts: typeof parsed.attempts === 'number' ? parsed.attempts : undefined,
+                latencyMs: typeof parsed.latencyMs === 'number' ? parsed.latencyMs : undefined,
+              });
+            } else if (evName === 'result' && parsed.data && typeof parsed.data === 'object') {
+              finalResponse = mapSuccessPayload({
+                data: parsed.data as Record<string, unknown>,
+                modelUsed: typeof parsed.modelUsed === 'string' ? parsed.modelUsed : undefined,
+                attempts: typeof parsed.attempts === 'number' ? parsed.attempts : undefined,
+                latencyMs: typeof parsed.latencyMs === 'number' ? parsed.latencyMs : undefined,
+              });
+            }
+          }
+        }
+
+        if (finalResponse) return finalResponse;
+        const msg = isFa
+          ? 'جریان پاسخ سرور پیش از تکمیل قطع شد. لطفاً دوباره تلاش کن.'
+          : 'Server stream ended before returning a response.';
+        emit('error', 'error', msg);
+        return makeError(msg);
+      }
+
+      // Standard JSON fallback (e.g. non-streaming error or proxy)
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+        lastStatus?: number | null;
+        modelUsed?: string;
+        attempts?: number;
+        latencyMs?: number;
+        data?: Record<string, unknown>;
+      } | null;
+
+      if (!res.ok || !payload?.ok || !payload.data) {
+        const errMsg = formatHttpError(res.status, payload);
+        emit('error', 'error', errMsg);
+        return makeError(errMsg, {
+          attempts: payload?.attempts,
+          latencyMs: payload?.latencyMs,
+        });
+      }
+
+      return mapSuccessPayload({
+        data: payload.data,
+        modelUsed: payload.modelUsed,
+        attempts: payload.attempts,
+        latencyMs: payload.latencyMs,
+      });
     } catch (err) {
       const isTimeout = err instanceof Error && err.name === 'AbortError';
-      return makeError(
-        isTimeout
-          ? lang === 'fa'
-            ? 'زمان پاسخ‌گویی تمام مدل‌ها به پایان رسید. دوباره تلاش کن.'
-            : 'All model attempts timed out. Please retry.'
-          : lang === 'fa'
-            ? 'ارتباط با سرور هوش مصنوعی برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.'
-            : 'Could not reach the AI Worker. Check your connection and retry.'
-      );
+      const errMsg = isTimeout
+        ? isFa
+          ? 'زمان پاسخ‌گویی تمام مدل‌ها به پایان رسید. دوباره تلاش کن.'
+          : 'All model attempts timed out. Please retry.'
+        : isFa
+          ? 'ارتباط با سرور هوش مصنوعی برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.'
+          : 'Could not reach the AI Worker. Check your connection and retry.';
+      emit('error', 'error', errMsg);
+      return makeError(errMsg);
     } finally {
       window.clearTimeout(timer);
     }

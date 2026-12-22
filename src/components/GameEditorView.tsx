@@ -8,6 +8,7 @@ import type {
 import { createMiniGameEngine } from '../games/registry';
 import {
   agentChatService,
+  type AgentActivityEvent,
   type AgentChatResponse,
 } from '../services/agentChatService';
 import {
@@ -73,6 +74,7 @@ interface ChatMessage {
   text: string;
   thinkingSteps?: string[];
   activeStepIndex?: number;
+  activityLog?: AgentActivityEvent[];
   modifiedFiles?: string[];
   modelUsed?: string;
   attempts?: number;
@@ -404,6 +406,30 @@ export const GameEditorView = memo(function GameEditorView({
       setIsThinking(true);
       soundService.playTick();
 
+      const collectedActivity: AgentActivityEvent[] = [];
+      const pushActivity = (ev: AgentActivityEvent) => {
+        // Mark previous active step as done when moving forward to a new stage
+        for (let i = 0; i < collectedActivity.length; i++) {
+          if (collectedActivity[i].status === 'active' && collectedActivity[i].stage !== ev.stage) {
+            collectedActivity[i] = { ...collectedActivity[i], status: 'done' };
+          }
+        }
+        const existingIdx = collectedActivity.findIndex(
+          (item) => item.stage === ev.stage && item.status === 'active'
+        );
+        if (existingIdx >= 0 && ev.status === 'active') {
+          collectedActivity[existingIdx] = ev;
+        } else {
+          collectedActivity.push(ev);
+        }
+        const snapshot = collectedActivity.slice(-7);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === liveThinkId ? { ...m, text: ev.label, activityLog: snapshot } : m
+          )
+        );
+      };
+
       setMessages((prev) => [
         ...prev,
         ...(options?.skipUserBubble
@@ -412,7 +438,8 @@ export const GameEditorView = memo(function GameEditorView({
         {
           id: liveThinkId,
           role: 'thinking',
-          text: 'در حال فکر کردن...',
+          text: 'ارسال درخواست به سرور واسط (jaraqeh-api)...',
+          activityLog: [],
         },
       ]);
 
@@ -429,13 +456,15 @@ export const GameEditorView = memo(function GameEditorView({
         forceBugFix,
         mode: forceBugFix ? 'bugfix' : 'chat',
         history: buildCompactHistory(),
+        onActivity: pushActivity,
       });
 
-      // Remove the live waiting bubble once the Worker returns
+      // Remove the live waiting bubble once the Worker finishes
       setMessages((prev) => prev.filter((m) => m.id !== liveThinkId));
 
       if (response.ok === false || response.intent === 'error') {
         setIsThinking(false);
+        const failedSnapshot = collectedActivity.slice(-7);
         setMessages((prev) => [
           ...prev,
           {
@@ -445,6 +474,7 @@ export const GameEditorView = memo(function GameEditorView({
               response.errorMessage ||
               response.reply ||
               'ارتباط با سرور هوش مصنوعی برقرار نشد. لطفاً دوباره تلاش کن.',
+            activityLog: failedSnapshot.length > 0 ? failedSnapshot : undefined,
             retryText: userText,
             retryOptions: options,
           },
@@ -641,16 +671,33 @@ export const GameEditorView = memo(function GameEditorView({
     }));
 
     const liveThinkId = `live-qa-${Date.now()}`;
+    const qaActivity: AgentActivityEvent[] = [];
+    const pushQaActivity = (ev: AgentActivityEvent) => {
+      for (let i = 0; i < qaActivity.length; i++) {
+        if (qaActivity[i].status === 'active' && qaActivity[i].stage !== ev.stage) {
+          qaActivity[i] = { ...qaActivity[i], status: 'done' };
+        }
+      }
+      const idx = qaActivity.findIndex((item) => item.stage === ev.stage && item.status === 'active');
+      if (idx >= 0 && ev.status === 'active') qaActivity[idx] = ev;
+      else qaActivity.push(ev);
+      const snap = qaActivity.slice(-7);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === liveThinkId ? { ...m, text: ev.label, activityLog: snap } : m))
+      );
+    };
+
     setMessages((prev) => [
       ...prev,
       {
         id: liveThinkId,
         role: 'thinking',
-        text: 'دارم فکر می‌کنم و دنبال یک سرور معتبر می‌گردم...',
+        text: 'ارسال پاسخ‌های شما به سرور واسط (jaraqeh-api)...',
+        activityLog: [],
       },
     ]);
 
-    // Try real Worker qa_followup to generate tailored full HTML5 app
+    // Real Worker qa_followup to generate tailored full HTML5 app
     const workerRes = await agentChatService.respond({
       gameId: target.id,
       gameTitle: title || target.title,
@@ -663,6 +710,7 @@ export const GameEditorView = memo(function GameEditorView({
       mode: 'qa_followup',
       qaAnswers: qaSummary,
       history: buildCompactHistory(),
+      onActivity: pushQaActivity,
     });
 
     setMessages((prev) => prev.filter((m) => m.id !== liveThinkId));
@@ -679,6 +727,7 @@ export const GameEditorView = memo(function GameEditorView({
             workerRes.errorMessage ||
             workerRes.reply ||
             'ارتباط با سرور هوش مصنوعی برقرار نشد. لطفاً دوباره تلاش کن.',
+          activityLog: qaActivity.length > 0 ? qaActivity.slice(-7) : undefined,
           retryText: pendingPromptText || title || target.title,
         },
       ]);
@@ -821,27 +870,55 @@ export const GameEditorView = memo(function GameEditorView({
                 if (msg.role === 'thinking') {
                   return (
                     <div key={msg.id} className="micro-pop flex justify-end">
-                      <div className="build-card-shell max-w-[88%]">
+                      <div className="build-card-shell w-full max-w-[92%]">
                         <div className="build-card-spinner" aria-hidden="true" />
                         <div className="build-card-inner px-3.5 py-2.5">
-                          <div className="flex items-center gap-2 text-[12px] font-bold text-[#93C5FD]">
-                            <span className="h-2 w-2 rounded-full bg-[#4285F4] animate-pulse" />
-                            <span>{msg.text}</span>
-                          </div>
-                          {msg.thinkingSteps && msg.thinkingSteps.length > 1 && (
-                            <div className="mt-2 flex gap-1" aria-hidden="true">
-                              {msg.thinkingSteps.map((_, idx) => (
-                                <span
-                                  key={idx}
-                                  className="h-1 flex-1 rounded-full"
-                                  style={{
-                                    backgroundColor:
-                                      idx <= (msg.activeStepIndex ?? 0)
-                                        ? '#60A5FA'
-                                        : 'rgba(255,255,255,0.14)',
-                                  }}
-                                />
+                          {msg.activityLog && msg.activityLog.length > 0 ? (
+                            <div className="flex flex-col gap-1.5">
+                              {msg.activityLog.map((ev) => (
+                                <div key={ev.id} className="flex items-start gap-2">
+                                  <span
+                                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                                      ev.status === 'done'
+                                        ? 'bg-[#30D158]'
+                                        : ev.status === 'warn'
+                                          ? 'bg-[#FF9F0A]'
+                                          : ev.status === 'error'
+                                            ? 'bg-[#FF453A]'
+                                            : 'bg-[#4285F4] animate-pulse'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div
+                                      className={`text-[11.5px] font-semibold leading-snug ${
+                                        ev.status === 'active'
+                                          ? 'text-[#93C5FD]'
+                                          : ev.status === 'warn'
+                                            ? 'text-[#FFD68A]'
+                                            : ev.status === 'error'
+                                              ? 'text-[#FF859D]'
+                                              : 'text-white/72'
+                                      }`}
+                                    >
+                                      {ev.label}
+                                    </div>
+                                    {ev.detail && (
+                                      <div
+                                        dir="auto"
+                                        className="mt-0.5 truncate font-mono text-[10px] text-white/45"
+                                      >
+                                        {ev.detail}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
                               ))}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 text-[12px] font-bold text-[#93C5FD]">
+                              <span className="h-2 w-2 rounded-full bg-[#4285F4] animate-pulse" />
+                              <span>{msg.text}</span>
                             </div>
                           )}
                         </div>
@@ -883,7 +960,34 @@ export const GameEditorView = memo(function GameEditorView({
                 if (msg.role === 'error') {
                   return (
                     <div key={msg.id} className="micro-pop flex justify-end">
-                      <div className="w-full max-w-[90%] rounded-[20px] border border-[#FF9F0A]/35 bg-[#1B1308] p-3.5">
+                      <div className="w-full max-w-[92%] rounded-[20px] border border-[#FF9F0A]/35 bg-[#1B1308] p-3.5">
+                        {msg.activityLog && msg.activityLog.length > 0 && (
+                          <div className="mb-2.5 flex flex-col gap-1 border-b border-white/[0.08] pb-2">
+                            {msg.activityLog.map((ev) => (
+                              <div key={ev.id} className="flex items-start gap-2 text-[10.5px]">
+                                <span
+                                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    ev.status === 'done'
+                                      ? 'bg-[#30D158]'
+                                      : ev.status === 'warn'
+                                        ? 'bg-[#FF9F0A]'
+                                        : 'bg-[#FF453A]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className={
+                                    ev.status === 'error'
+                                      ? 'font-semibold text-[#FF859D]'
+                                      : 'text-white/55'
+                                  }
+                                >
+                                  {ev.label}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         <div className="text-[12.5px] font-semibold leading-relaxed text-[#FFD68A]">
                           {msg.text}
                         </div>

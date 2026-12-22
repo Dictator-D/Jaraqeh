@@ -7,8 +7,8 @@ export interface Env {
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 /**
  * Benchmarked live on OpenRouter free tier (Dec 2026):
- * - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free -> 15.8s, complete <!doctype html>...</html> (len=3170)
- * - nvidia/nemotron-3-ultra-550b-a55b:free             -> 26.1s, strong 550B HTML5 output (len=5053)
+ * - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free -> fast reasoning & complete HTML5
+ * - nvidia/nemotron-3-ultra-550b-a55b:free             -> strong 550B fallback
  * - openrouter/free                                    -> automatic fallback router
  */
 const DEFAULT_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
@@ -17,11 +17,11 @@ const FALLBACK_MODELS = [
   'nvidia/nemotron-3-ultra-550b-a55b:free',
   'openrouter/free',
 ] as const;
+
 const SITE_REFERER = 'https://dictator-d.github.io/Jaraqeh/';
 const SITE_TITLE = 'Jaraqeh Studio';
 
-const BUILD_TIMEOUT_MS = 35000;
-const CHAT_TIMEOUT_MS = 16000;
+const REQUEST_TIMEOUT_MS = 38000;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://dictator-d.github.io',
@@ -49,7 +49,7 @@ function buildCorsHeaders(request: Request, env: Env): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -83,76 +83,162 @@ interface ChatPayload {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
-const CASUAL_RE =
-  /^(سلام|درود|های|هی|سلامتی|سلام\s*خوبی|خوبی|چطوری|حالت\s*چطوره|چه\s*خبر|صبح\s*بخیر|شب\s*بخیر|ممنون|مرسی|دمت\s*گرم|عالیه|عالی\s*بود|خوبه|دستت\s*درد\s*نکنه|ایول|آفرین|چه\s*کارهایی?\s*بلدی|چیکار\s*میکنی|تو\s*کی\s*هستی|اسمت\s*چیه|hi|hello|hey|sup|yo|how\s*are\s*you|good\s*(morning|evening|night)|thanks|thank\s*you|thx|cool|nice|who\s*are\s*you|what\s*can\s*you\s*do)[\s!?.؟،]*$/i;
+interface ActivityEvent {
+  stage: 'worker' | 'connect' | 'reasoning' | 'retry' | 'parse' | 'ready' | 'error';
+  status: 'active' | 'done' | 'warn' | 'error';
+  label: string;
+  detail?: string;
+}
 
-const BUILD_KEYWORD_RE =
-  /(بساز|برام\s*درست|درست\s*کن|طراحی|پیاده‌?سازی|کد|بازی|مینی\s*گیم|مینی‌?گیم|آرکید|پازل|حافظه|رانر|شوتر|مار|پرنده|فلپی|شهاب|فرار|آجر|توپ|حباب|ماشین|پرش|برج|دوز|شطرنج|فوتبال|تنیس|ماهی|پیتزا|آشپزی|مسابقه|تیراندازی|میم|شوخی|ابزارک|اپ|مینی\s*اپ|مینی‌?اپ|ماشین\s*حساب|تایمر|کرنومتر|تقویم|یادداشت|تغییر\s*بده|اضافه\s*کن|حذف\s*کن|ریمیکس|سریع\s*تر|سریع‌تر|سخت\s*تر|سخت‌تر|آسون\s*تر|آسان‌تر|تمش|رنگش|صداش|رفع\s*خطا|باگ|ارور|اصلاح|build|make|create|design|code|game|arcade|puzzle|memory|runner|shooter|snake|flappy|meteor|dodge|pong|tetris|brick|tap|reflex|racing|car|space|soccer|quiz|meme|widget|app|mini-app|calculator|timer|stopwatch|note|remix|change|add|remove|faster|slower|harder|easier|theme|color|sound|fix|bug|error|crash|glitch)/i;
+interface ParsedQuestionOption {
+  id: string;
+  label: string;
+  detail: string;
+  summary: string;
+}
+
+interface ParsedQuestion {
+  id: string;
+  step: 1 | 2;
+  category: 'gameplay' | 'style';
+  title: string;
+  subtitle: string;
+  skipLabel: string;
+  options: ParsedQuestionOption[];
+}
+
+interface ParsedResultData {
+  language: 'fa' | 'en';
+  intent: 'chat' | 'questions' | 'build' | 'bugfix';
+  projectType: 'none' | 'game' | 'project';
+  reply: string;
+  thinkingSteps: string[];
+  filesChanged: string[];
+  title: string;
+  category: 'آرکید' | 'پازل' | 'رفلکس';
+  questions: ParsedQuestion[];
+  html: string;
+}
 
 function detectLang(text: string): 'fa' | 'en' {
   return /[\u0600-\u06FF]/.test(text) ? 'fa' : 'en';
 }
 
-function isHeavyRequest(payload: ChatPayload): boolean {
-  if (payload.mode === 'bugfix' || payload.mode === 'qa_followup') return true;
-  const text = (payload.message || '').trim();
-  if (!text) return false;
-  if (CASUAL_RE.test(text)) return false;
-  if (BUILD_KEYWORD_RE.test(text)) return true;
-  if (payload.currentHtml && payload.currentHtml.trim().length > 40 && text.split(/\s+/).length > 2) {
-    return true;
+/**
+ * Unified, open-ended system prompt.
+ * No hardcoded greeting/game regex locks — the AI itself freely interprets ANY request:
+ * normal chat, general questions, clarifying Q&A (2 tailored questions with 4 options),
+ * building any game/mini-app/tool/meme from scratch, editing existing code, or fixing bugs.
+ */
+const UNIFIED_SYSTEM_PROMPT = `You are the intelligent AI engineer inside Jaraqeh Studio (استودیوی جرقه), a platform for building mobile games, mini-apps, interactive tools, memes, and answering user questions.
+Understand the user's ACTUAL intent freely from their message and context. Always reply in the user's language (Persian or English).
+
+First line MUST be a single JSON metadata comment:
+<!--JARAQEH:{...}-->
+
+Choose the exact intent that best matches the user's request:
+1. **intent="chat"** (casual conversation, greetings, thanks, general questions, brainstorming without asking to build yet):
+   <!--JARAQEH:{"intent":"chat","language":"fa"|"en","projectType":"none","reply":"Natural helpful short reply in user language"}-->
+   Do NOT output any HTML.
+
+2. **intent="questions"** (ONLY when mode="chat", no currentHtml exists, AND the user wants to build a project whose core design is genuinely open-ended so 2 tailored choices will noticeably shape the exact result):
+   Output EXACTLY 2 distinct, project-specific questions directly tailored to the user's real idea (4 specific options each, zero generic filler):
+   <!--JARAQEH:{"intent":"questions","language":"fa"|"en","projectType":"game"|"project","reply":"Short lead-in in user language","questions":[{"id":"q1","step":1,"category":"gameplay","title":"...","subtitle":"...","skipLabel":"رد کردن","options":[{"id":"o1","label":"...","detail":"...","summary":"..."},{"id":"o2","label":"...","detail":"...","summary":"..."},{"id":"o3","label":"...","detail":"...","summary":"..."},{"id":"o4","label":"...","detail":"...","summary":"..."}]},{"id":"q2","step":2,"category":"style","title":"...","subtitle":"...","skipLabel":"رد کردن","options":[{"id":"s1","label":"...","detail":"...","summary":"..."},{"id":"s2","label":"...","detail":"...","summary":"..."},{"id":"s3","label":"...","detail":"...","summary":"..."},{"id":"s4","label":"...","detail":"...","summary":"..."}]}]}-->
+   Do NOT output any HTML.
+
+3. **intent="build"** (when the user gives a clear/specific project idea to build, when editing an existing project, when mode="qa_followup", or when the user asks you to build directly):
+   Line 1:
+   <!--JARAQEH:{"intent":"build","language":"fa"|"en","projectType":"game"|"project","title":"Short creative title matching the exact request","category":"آرکید"|"پازل"|"رفلکس","reply":"1 natural sentence describing what you built","filesChanged":["index.html","app/main.js","ui/styles.css"]}-->
+   Line 2 onward:
+   Complete standalone single-file HTML5 document starting with <!doctype html> and ending with </html> (no markdown fences).
+   - Inline <style> and <script> only. ZERO external URLs/CDNs.
+   - Sleek dark responsive mobile UI (100vw x 100vh, overflow: hidden, touch/pointer controls).
+   - For games: DPR canvas or crisp DOM, smooth requestAnimationFrame loop, score, game-over, instant restart resetting all timers/state.
+   - For tools/mini-apps/memes: real working UI with NO unrelated game-over/lives.
+   - Wrap any localStorage access in try/catch (sandboxed iframe safe). Zero alert()/confirm()/prompt().
+
+4. **intent="bugfix"** (when mode="bugfix" or the user reports a runtime error):
+   Analyze errorText and currentHtml, fix the exact root cause, emit <!--JARAQEH:{"intent":"bugfix",...}--> followed by the complete repaired <!doctype html>...</html>.`;
+
+function sanitizeQuestions(raw: unknown, lang: 'fa' | 'en'): ParsedQuestion[] {
+  if (!Array.isArray(raw) || raw.length < 2) return [];
+  const out: ParsedQuestion[] = [];
+  for (let i = 0; i < 2; i++) {
+    const q = raw[i] as Record<string, unknown> | null;
+    if (!q || typeof q.title !== 'string' || !q.title.trim()) return [];
+    if (!Array.isArray(q.options) || q.options.length < 4) return [];
+    const options: ParsedQuestionOption[] = [];
+    for (let j = 0; j < 4; j++) {
+      const o = q.options[j] as Record<string, unknown> | null;
+      if (!o || typeof o.label !== 'string' || !o.label.trim()) return [];
+      const label = o.label.trim().slice(0, 48);
+      options.push({
+        id: typeof o.id === 'string' && o.id.trim() ? o.id.trim() : `q${i + 1}-o${j + 1}`,
+        label,
+        detail: typeof o.detail === 'string' ? o.detail.trim().slice(0, 90) : '',
+        summary:
+          typeof o.summary === 'string' && o.summary.trim() ? o.summary.trim().slice(0, 60) : label,
+      });
+    }
+    out.push({
+      id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `q-${i + 1}`,
+      step: i === 0 ? 1 : 2,
+      category: i === 0 ? 'gameplay' : 'style',
+      title: q.title.trim().slice(0, 90),
+      subtitle:
+        typeof q.subtitle === 'string' && q.subtitle.trim()
+          ? q.subtitle.trim().slice(0, 110)
+          : lang === 'fa'
+            ? 'یک گزینه انتخاب کن یا رد شو'
+            : 'Pick an option or skip',
+      skipLabel:
+        typeof q.skipLabel === 'string' && q.skipLabel.trim()
+          ? q.skipLabel.trim()
+          : lang === 'fa'
+            ? 'رد کردن'
+            : 'Skip',
+      options,
+    });
   }
-  return false;
+  return out;
 }
 
-const CHAT_SYSTEM_PROMPT = `تو دستیار هوشمند و صمیمی استودیوی جرقه (Jaraqeh) هستی؛ پلتفرم ساخت بازی موبایل، میم تعاملی، ابزارک و مینی‌اپ.
-فقط به همان زبان کاربر (فارسی یا انگلیسی)، کوتاه (۱ تا ۲ جمله)، طبیعی و بدون هیچ کد HTML یا markdown جواب بده.
-اگر کاربر سلام کرد یا احوالپرسی کرد، صمیمی جواب بده و بپرس چه بازی یا مینی‌اپی می‌خواد بسازی.
-هیچ سوال کلیشه‌ای یا اضافی نپرس و هیچ بازی‌ای روی احوال‌پرسی نساز.`;
-
-const BUILD_SYSTEM_PROMPT = `You are Jaraqeh Studio's game coder. Output ONLY ONE valid standalone mobile HTML5 game or mini-app starting with <!doctype html> and ending with </html> (no markdown fences, no prose).
-- Dark mobile UI, 100vw x 100vh, overflow: hidden, DPR canvas or clean DOM, touch/pointer controls, score + game-over + restart for games (no game-over for tools).
-- Wrap any localStorage access in try/catch. Zero external URLs, zero alert()/confirm()/prompt().
-- Put a short creative Persian/English title inside <title>. Never refuse or ask questions. For broad requests, invent one unique fun mobile game from scratch.`;
-
-function parseRawHtmlResponse(raw: string, userMessage: string, mode: string) {
+function parseModelOutput(
+  raw: string,
+  userMessage: string,
+  mode: string
+): { ok: true; data: ParsedResultData } | { ok: false; reason: string } {
   const lang = detectLang(userMessage);
   const unfenced = raw
     .trim()
-    .replace(/^```(?:html)?\s*/i, '')
+    .replace(/^```(?:html|json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
 
-  let title = lang === 'fa' ? 'بازی جدید جرقه' : 'New Jaraqeh Game';
-  let category: 'آرکید' | 'پازل' | 'رفلکس' = 'آرکید';
-  let reply =
-    mode === 'bugfix'
-      ? lang === 'fa'
-        ? 'خطای بازی بررسی و اصلاح شد. نسخه جدید روی کارت پیش‌نمایش پایین آماده است.'
-        : 'Fixed the runtime bug! The updated build is ready in the preview card below.'
-      : lang === 'fa'
-        ? 'کد کامل بازی آماده شد! روی کارت پیش‌نمایش پایین بزن تا اجراش کنی.'
-        : 'Your custom game is ready! Tap the preview card below to play.';
-
+  let meta: Record<string, unknown> = {};
   const metaMatch = unfenced.match(/<!--\s*JARAQEH\s*:\s*(\{[\s\S]*?\})\s*-->/i);
   if (metaMatch) {
     try {
-      const meta = JSON.parse(metaMatch[1]) as {
-        title?: unknown;
-        category?: unknown;
-        reply?: unknown;
-      };
-      if (typeof meta.title === 'string' && meta.title.trim()) {
-        title = meta.title.trim().slice(0, 48);
-      }
-      if (meta.category === 'پازل' || meta.category === 'رفلکس' || meta.category === 'آرکید') {
-        category = meta.category;
-      }
-      if (typeof meta.reply === 'string' && meta.reply.trim()) {
-        reply = meta.reply.trim().slice(0, 260);
+      const parsedMeta = JSON.parse(metaMatch[1]);
+      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+        meta = parsedMeta as Record<string, unknown>;
       }
     } catch {
-      // keep safe defaults
+      meta = {};
+    }
+  } else {
+    // Some models may return a pure JSON object when intent is chat/questions
+    const maybeStart = unfenced.indexOf('{');
+    const maybeEnd = unfenced.lastIndexOf('}');
+    if (maybeStart === 0 && maybeEnd > maybeStart && !/<!doctype\s+html/i.test(unfenced)) {
+      try {
+        const directJson = JSON.parse(unfenced.slice(maybeStart, maybeEnd + 1));
+        if (directJson && typeof directJson === 'object' && !Array.isArray(directJson)) {
+          meta = directJson as Record<string, unknown>;
+        }
+      } catch {
+        // leave empty
+      }
     }
   }
 
@@ -166,48 +252,138 @@ function parseRawHtmlResponse(raw: string, userMessage: string, mode: string) {
     }
   }
 
-  if (!metaMatch && html) {
+  const resLang: 'fa' | 'en' = meta.language === 'en' ? 'en' : meta.language === 'fa' ? 'fa' : lang;
+  const rawIntent = String(meta.intent ?? (html ? (mode === 'bugfix' ? 'bugfix' : 'build') : 'chat'));
+  const questions = sanitizeQuestions(meta.questions, resLang);
+
+  // If the model asked to build/bugfix or returned partial HTML, verify HTML is actually complete
+  if ((rawIntent === 'build' || rawIntent === 'bugfix' || htmlStart >= 0) && mode !== 'questions') {
+    if (htmlStart >= 0 && (html.length < 200 || !/<\/html>/i.test(html))) {
+      return {
+        ok: false,
+        reason:
+          resLang === 'fa'
+            ? 'کد HTML5 تولیدشده ناقص بود (تگ پایانی </html> دریافت نشد).'
+            : 'Generated HTML5 was incomplete (missing closing </html>).',
+      };
+    }
+    if ((rawIntent === 'build' || rawIntent === 'bugfix') && !html) {
+      // Allow natural text reply if the model explained something without HTML during normal chat,
+      // but reject empty builds on bugfix/qa_followup
+      if (mode === 'bugfix' || mode === 'qa_followup') {
+        return {
+          ok: false,
+          reason:
+            resLang === 'fa'
+              ? 'مدل کد کامل HTML5 برای ساخت/اصلاح برنگرداند.'
+              : 'Model did not return complete HTML5 code.',
+        };
+      }
+    }
+  }
+
+  let title =
+    typeof meta.title === 'string' && meta.title.trim()
+      ? meta.title.trim().slice(0, 48)
+      : resLang === 'fa'
+        ? 'پروژه جدید جرقه'
+        : 'New Jaraqeh Project';
+  if (!meta.title && html) {
     const tMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
     if (tMatch && tMatch[1].trim()) {
       title = tMatch[1].trim().slice(0, 48);
     }
   }
 
-  const thinkingSteps =
-    mode === 'bugfix'
-      ? lang === 'fa'
-        ? ['تحلیل خطای زمان اجرا', 'اصلاح کد و منطق بازی', 'آماده‌سازی نسخه سالم']
-        : ['Analyzing runtime error', 'Repairing game code', 'Packaging clean build']
-      : lang === 'fa'
-        ? ['طراحی مکانیک اختصاصی بازی', 'نوشتن کد HTML5 و کنترل لمسی', 'آماده‌سازی پیش‌نمایش ایزوله']
-        : ['Designing game mechanics', 'Writing HTML5 & touch controls', 'Packaging isolated preview'];
+  const rawCat = String(meta.category ?? '');
+  const category: 'آرکید' | 'پازل' | 'رفلکس' =
+    rawCat === 'پازل' ? 'پازل' : rawCat === 'رفلکس' ? 'رفلکس' : 'آرکید';
 
-  const filesChanged =
-    mode === 'bugfix'
-      ? ['index.html', 'game/recovery.js']
-      : ['index.html', 'game/loop.js', 'ui/styles.css'];
+  const filesChanged = Array.isArray(meta.filesChanged)
+    ? meta.filesChanged
+        .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        .slice(0, 6)
+    : html
+      ? mode === 'bugfix'
+        ? ['index.html', 'game/recovery.js']
+        : ['index.html', 'app/main.js', 'ui/styles.css']
+      : [];
+
+  // Determine final validated intent
+  let intent: 'chat' | 'questions' | 'build' | 'bugfix' = 'chat';
+  if (rawIntent === 'questions' && questions.length === 2 && !html) {
+    intent = 'questions';
+  } else if (html && (mode === 'bugfix' || rawIntent === 'bugfix')) {
+    intent = 'bugfix';
+  } else if (html) {
+    intent = 'build';
+  } else {
+    intent = 'chat';
+  }
+
+  const cleanedTextWithoutComment = unfenced
+    .replace(/<!--\s*JARAQEH\s*:[\s\S]*?-->/gi, '')
+    .trim();
+
+  const reply =
+    typeof meta.reply === 'string' && meta.reply.trim()
+      ? meta.reply.trim().slice(0, 800)
+      : intent === 'build'
+        ? resLang === 'fa'
+          ? `«${title}» آماده شد! روی کارت پیش‌نمایش پایین بزن تا اجراش کنی.`
+          : `"${title}" is ready! Tap the preview card below to play.`
+        : intent === 'bugfix'
+          ? resLang === 'fa'
+            ? 'مشکل شناسایی و اصلاح شد. نسخه جدید روی کارت پیش‌نمایش آماده است.'
+            : 'Bug fixed! The updated build is ready in the preview card below.'
+          : intent === 'questions'
+            ? resLang === 'fa'
+              ? 'برای اینکه دقیقاً مطابق ایده‌ت بسازم، این دو سوال کوتاه رو انتخاب کن:'
+              : 'Pick these two quick options so I build it exactly your way:'
+            : cleanedTextWithoutComment.slice(0, 800);
+
+  if (!reply && !html && questions.length === 0) {
+    return {
+      ok: false,
+      reason: resLang === 'fa' ? 'پاسخ مدل خالی بود.' : 'Model returned an empty response.',
+    };
+  }
+
+  const projectType: 'none' | 'game' | 'project' =
+    meta.projectType === 'game' || meta.projectType === 'project'
+      ? meta.projectType
+      : html
+        ? 'game'
+        : 'none';
 
   return {
-    language: lang,
-    intent: mode === 'bugfix' ? 'bugfix' : 'build',
-    projectType: 'game',
-    reply,
-    thinkingSteps,
-    filesChanged,
-    title,
-    category,
-    questions: [],
-    html,
+    ok: true,
+    data: {
+      language: resLang,
+      intent,
+      projectType,
+      reply,
+      thinkingSteps: [],
+      filesChanged,
+      title: html ? title : '',
+      category,
+      questions: intent === 'questions' ? questions : [],
+      html,
+    },
   };
 }
 
 function buildUserMessage(payload: ChatPayload): string {
   const parts: string[] = [];
+  parts.push(`mode=${payload.mode ?? 'chat'}`);
+  if (payload.isFirstMessage !== undefined) {
+    parts.push(`isFirstMessage=${Boolean(payload.isFirstMessage)}`);
+  }
   if (payload.gameTitle && payload.gameTitle !== 'دستیار جرقه') {
-    parts.push(`Current project title: ${payload.gameTitle}`);
+    parts.push(`activeProjectTitle=${payload.gameTitle}`);
   }
   if (payload.qaAnswers && payload.qaAnswers.length > 0) {
-    parts.push('User preferences:');
+    parts.push('User selected preferences (build immediately now):');
     for (const qa of payload.qaAnswers) {
       parts.push(`- ${qa.question}: ${qa.answer}`);
     }
@@ -216,53 +392,75 @@ function buildUserMessage(payload: ChatPayload): string {
     parts.push(`Runtime error to fix:\n${payload.errorText}`);
   }
   if (payload.currentHtml && payload.currentHtml.trim().length > 0) {
-    parts.push(`Current HTML to edit or fix:\n${payload.currentHtml.slice(0, 12000)}`);
+    parts.push(`Current HTML snapshot to edit/fix:\n${payload.currentHtml.slice(0, 12000)}`);
   }
-  parts.push(`User request:\n${payload.message}`);
+  parts.push(`User message:\n${payload.message}`);
   return parts.join('\n\n');
 }
 
-async function handleChatRoute(env: Env, payload: ChatPayload) {
+async function runOpenRouterFlow(
+  env: Env,
+  payload: ChatPayload,
+  onEvent: (event: ActivityEvent) => void
+) {
   const startedAt = Date.now();
-  const heavy = isHeavyRequest(payload);
-  const route: 'build' | 'chat' = heavy ? 'build' : 'chat';
-  const timeoutMs = heavy ? BUILD_TIMEOUT_MS : CHAT_TIMEOUT_MS;
+  const mode = payload.mode ?? 'chat';
   const lang = detectLang(payload.message);
 
+  onEvent({
+    stage: 'worker',
+    status: 'done',
+    label:
+      lang === 'fa'
+        ? 'درخواست به سرور واسط (jaraqeh-api) رسید'
+        : 'Request reached jaraqeh-api Worker',
+  });
+
   const apiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: heavy ? BUILD_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT },
+    { role: 'system', content: UNIFIED_SYSTEM_PROMPT },
   ];
 
-  if (!heavy && Array.isArray(payload.history)) {
-    for (const h of payload.history.slice(-4)) {
+  if (Array.isArray(payload.history)) {
+    for (const h of payload.history.slice(-6)) {
       if (h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string') {
-        apiMessages.push({ role: h.role, content: h.content.slice(0, 600) });
+        apiMessages.push({ role: h.role, content: h.content.slice(0, 900) });
       }
     }
   }
 
   apiMessages.push({
     role: 'user',
-    content: heavy ? buildUserMessage(payload) : payload.message,
+    content: buildUserMessage(payload),
   });
 
+  const configured = env.OPENROUTER_MODEL?.trim();
   const queue: string[] =
-    env.OPENROUTER_MODEL &&
-    env.OPENROUTER_MODEL.trim() &&
-    env.OPENROUTER_MODEL.trim() !== 'openrouter/free'
-      ? [env.OPENROUTER_MODEL.trim(), ...FALLBACK_MODELS.filter((m) => m !== env.OPENROUTER_MODEL?.trim())]
+    configured && configured !== 'openrouter/free'
+      ? [configured, ...FALLBACK_MODELS.filter((m) => m !== configured)]
       : [...FALLBACK_MODELS];
-  const maxAttempts = heavy ? queue.length : 2;
+
   let lastStatus: number | null = null;
-  let lastError = 'OpenRouter request failed';
+  let lastError = lang === 'fa' ? 'ارتباط با OpenRouter ناموفق بود.' : 'OpenRouter request failed.';
   let lastHttpStatus = 502;
   let attempts = 0;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    attempts = attempt;
-    const currentModel = queue[(attempt - 1) % queue.length];
+  for (let i = 0; i < queue.length; i++) {
+    attempts = i + 1;
+    const currentModel = queue[i];
+    const shortName = currentModel.split('/').pop() ?? currentModel;
+
+    onEvent({
+      stage: 'connect',
+      status: 'active',
+      label:
+        lang === 'fa'
+          ? `اتصال به OpenRouter و بررسی مدل (${shortName})...`
+          : `Connecting to OpenRouter (${shortName})...`,
+      detail: `تلاش ${attempts} از ${queue.length}`,
+    });
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
       const res = await fetch(OPENROUTER_ENDPOINT, {
@@ -278,8 +476,8 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         body: JSON.stringify({
           model: currentModel,
           messages: apiMessages,
-          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.45 : 0.7,
-          max_tokens: heavy ? 3200 : 280,
+          temperature: mode === 'bugfix' ? 0.25 : 0.55,
+          max_tokens: 3400,
           stream: false,
         }),
       });
@@ -292,23 +490,51 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         lastHttpStatus =
           res.status === 429 ? 429 : res.status === 401 || res.status === 403 ? res.status : 502;
         lastError = `OpenRouter HTTP ${res.status}: ${snippet || res.statusText}`;
+
         if (res.status === 401 || res.status === 403 || res.status === 429) {
+          onEvent({
+            stage: 'error',
+            status: 'error',
+            label:
+              res.status === 429
+                ? lang === 'fa'
+                  ? 'محدودیت نرخ درخواست OpenRouter (HTTP 429)'
+                  : 'OpenRouter rate limit hit (HTTP 429)'
+                : lang === 'fa'
+                  ? `خطای دسترسی به OpenRouter (HTTP ${res.status})`
+                  : `OpenRouter auth error (HTTP ${res.status})`,
+            detail: lastError,
+          });
           return {
             ok: false as const,
             status: lastHttpStatus,
             lastStatus,
             error: lastError,
-            route,
             attempts,
             latencyMs,
           };
         }
+
+        onEvent({
+          stage: 'retry',
+          status: 'warn',
+          label:
+            lang === 'fa'
+              ? `مدل ${shortName} خطای ${res.status} داد؛ انتقال به مدل بعدی...`
+              : `Model ${shortName} returned ${res.status}; trying next...`,
+        });
         continue;
       }
 
       const rawJson = (await res.json()) as {
         model?: string;
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{
+          message?: {
+            content?: string;
+            reasoning?: string;
+            reasoning_content?: string;
+          };
+        }>;
         error?: { message?: string; code?: number };
       };
 
@@ -316,55 +542,102 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         lastStatus = rawJson.error.code ?? null;
         lastHttpStatus = 502;
         lastError = rawJson.error.message || 'OpenRouter error response';
+        onEvent({
+          stage: 'retry',
+          status: 'warn',
+          label:
+            lang === 'fa'
+              ? `پاسخ خطا از ${shortName}؛ تلاش با مدل بعدی...`
+              : `Error from ${shortName}; trying next model...`,
+          detail: lastError.slice(0, 120),
+        });
         continue;
       }
 
-      const content = rawJson?.choices?.[0]?.message?.content;
+      const msg = rawJson?.choices?.[0]?.message;
+      const content = msg?.content;
+      const reasoningRaw = msg?.reasoning_content ?? msg?.reasoning ?? '';
       const modelUsed =
         typeof rawJson?.model === 'string' && rawJson.model ? rawJson.model : currentModel;
+
+      if (typeof reasoningRaw === 'string' && reasoningRaw.trim()) {
+        const preview = reasoningRaw.trim().replace(/\s+/g, ' ').slice(0, 140);
+        onEvent({
+          stage: 'reasoning',
+          status: 'done',
+          label: lang === 'fa' ? 'تحلیل داخلی مدل دریافت شد' : 'Received model reasoning trace',
+          detail: preview,
+        });
+      }
 
       if (typeof content !== 'string' || !content.trim()) {
         lastStatus = res.status;
         lastHttpStatus = 502;
-        lastError = `Model ${modelUsed} returned an empty response.`;
+        lastError =
+          lang === 'fa'
+            ? `مدل ${modelUsed} پاسخ خالی برگرداند.`
+            : `Model ${modelUsed} returned an empty response.`;
+        onEvent({
+          stage: 'retry',
+          status: 'warn',
+          label:
+            lang === 'fa'
+              ? `مدل ${shortName} پاسخ خالی داد؛ تلاش با مدل بعدی...`
+              : `${shortName} returned empty output; trying next...`,
+        });
         continue;
       }
 
-      if (!heavy) {
-        return {
-          ok: true as const,
-          data: {
-            language: lang,
-            intent: 'greeting',
-            projectType: 'none',
-            reply: content.trim().slice(0, 800),
-            thinkingSteps: [],
-            filesChanged: [],
-            title: '',
-            category: 'آرکید',
-            questions: [],
-            html: '',
-          },
-          modelUsed,
-          route,
-          attempts,
-          latencyMs,
-        };
-      }
+      onEvent({
+        stage: 'parse',
+        status: 'active',
+        label:
+          lang === 'fa'
+            ? 'دریافت و تحلیل ساختار پاسخ (متن، سوالات اختصاصی یا کد پروژه)...'
+            : 'Parsing response structure (chat, custom Q&A, or HTML5 code)...',
+        detail: `${latencyMs}ms`,
+      });
 
-      const parsed = parseRawHtmlResponse(content, payload.message, payload.mode ?? 'chat');
-      if (!parsed.html || parsed.html.length < 200 || !/<\/html>/i.test(parsed.html)) {
+      const parsed = parseModelOutput(content, payload.message, mode);
+      if (!parsed.ok) {
         lastStatus = res.status;
         lastHttpStatus = 502;
-        lastError = `مدل ${modelUsed} کد کامل HTML5 برنگرداند. دوباره تلاش کن.`;
+        lastError = parsed.reason;
+        onEvent({
+          stage: 'retry',
+          status: 'warn',
+          label:
+            lang === 'fa'
+              ? `ساختار خروجی ناقص بود؛ تلاش با مدل بعدی...`
+              : `Incomplete output structure; trying next model...`,
+          detail: parsed.reason,
+        });
         continue;
       }
+
+      const readyLabel =
+        parsed.data.intent === 'questions'
+          ? lang === 'fa'
+            ? 'آماده‌سازی کادر سوالات اختصاصی متناسب با ایده شما'
+            : 'Preparing tailored questions for your idea'
+          : parsed.data.intent === 'build' || parsed.data.intent === 'bugfix'
+            ? lang === 'fa'
+              ? `آماده‌سازی پیش‌نمایش زنده «${parsed.data.title}»`
+              : `Preparing live preview for "${parsed.data.title}"`
+            : lang === 'fa'
+              ? 'پاسخ آماده نمایش است'
+              : 'Response ready';
+
+      onEvent({
+        stage: 'ready',
+        status: 'done',
+        label: readyLabel,
+      });
 
       return {
         ok: true as const,
-        data: parsed,
+        data: parsed.data,
         modelUsed,
-        route,
         attempts,
         latencyMs,
       };
@@ -373,21 +646,43 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
       lastStatus = null;
       lastHttpStatus = 502;
       lastError = isAbort
-        ? `زمان پاسخ‌گویی OpenRouter به پایان رسید (${timeoutMs}ms).`
+        ? lang === 'fa'
+          ? `زمان انتظار مدل ${shortName} تمام شد (${REQUEST_TIMEOUT_MS}ms).`
+          : `Model ${shortName} timed out (${REQUEST_TIMEOUT_MS}ms).`
         : err instanceof Error
           ? err.message
           : 'Network error';
+
+      if (i < queue.length - 1) {
+        onEvent({
+          stage: 'retry',
+          status: 'warn',
+          label:
+            lang === 'fa'
+              ? `زمان مدل ${shortName} تمام شد؛ تلاش با مدل بعدی...`
+              : `${shortName} timed out; trying next model...`,
+        });
+      }
     } finally {
       clearTimeout(timer);
     }
   }
+
+  onEvent({
+    stage: 'error',
+    status: 'error',
+    label:
+      lang === 'fa'
+        ? 'دریافت پاسخ معتبر از تمام مدل‌های OpenRouter ناموفق بود'
+        : 'All OpenRouter model attempts failed',
+    detail: lastError,
+  });
 
   return {
     ok: false as const,
     status: lastHttpStatus,
     lastStatus,
     error: lastError,
-    route,
     attempts,
     latencyMs: Date.now() - startedAt,
   };
@@ -407,13 +702,13 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '5.0.1',
+          version: '5.1.0',
           provider: 'openrouter',
+          streaming: 'sse',
           model: (env.OPENROUTER_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL,
           fallbackModels: FALLBACK_MODELS,
           hasApiKey: Boolean(env.OPENROUTER_API_KEY && env.OPENROUTER_API_KEY.trim().length > 0),
-          buildTimeoutMs: BUILD_TIMEOUT_MS,
-          chatTimeoutMs: CHAT_TIMEOUT_MS,
+          requestTimeoutMs: REQUEST_TIMEOUT_MS,
         },
         200,
         corsHeaders
@@ -444,34 +739,89 @@ export default {
         return jsonResponse({ ok: false, error: 'Missing required "message" field.' }, 400, corsHeaders);
       }
 
-      const result = await handleChatRoute(env, body);
-      if (!result.ok) {
+      const wantsStream = (request.headers.get('Accept') || '').includes('text/event-stream');
+
+      if (!wantsStream) {
+        const result = await runOpenRouterFlow(env, body, () => {});
+        if (!result.ok) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: result.error,
+              lastStatus: result.lastStatus,
+              attempts: result.attempts,
+              latencyMs: result.latencyMs,
+            },
+            result.status,
+            corsHeaders
+          );
+        }
         return jsonResponse(
           {
-            ok: false,
-            error: result.error,
-            route: result.route,
-            lastStatus: result.lastStatus,
+            ok: true,
+            data: result.data,
+            modelUsed: result.modelUsed,
             attempts: result.attempts,
             latencyMs: result.latencyMs,
           },
-          result.status,
+          200,
           corsHeaders
         );
       }
 
-      return jsonResponse(
-        {
-          ok: true,
-          data: result.data,
-          modelUsed: result.modelUsed,
-          route: result.route,
-          attempts: result.attempts,
-          latencyMs: result.latencyMs,
+      // Real-time Server-Sent Events stream
+      const { readable, writable } = new TransformStream();
+      const writer = writable.getWriter();
+      const encoder = new TextEncoder();
+
+      const writeEvent = async (eventName: string, data: unknown) => {
+        try {
+          await writer.write(encoder.encode(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // client disconnected
+        }
+      };
+
+      void (async () => {
+        try {
+          const result = await runOpenRouterFlow(env, body, (ev) => {
+            void writeEvent('status', ev);
+          });
+          if (!result.ok) {
+            await writeEvent('error', {
+              ok: false,
+              error: result.error,
+              lastStatus: result.lastStatus,
+              attempts: result.attempts,
+              latencyMs: result.latencyMs,
+            });
+          } else {
+            await writeEvent('result', {
+              ok: true,
+              data: result.data,
+              modelUsed: result.modelUsed,
+              attempts: result.attempts,
+              latencyMs: result.latencyMs,
+            });
+          }
+        } finally {
+          try {
+            await writer.close();
+          } catch {
+            // ignore
+          }
+        }
+      })();
+
+      return new Response(readable, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          ...corsHeaders,
         },
-        200,
-        corsHeaders
-      );
+      });
     }
 
     if (request.method === 'POST' && url.pathname === '/api/account/email') {
