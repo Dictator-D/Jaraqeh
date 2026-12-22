@@ -385,6 +385,7 @@ export const GameEditorView = memo(function GameEditorView({
         engineIdOverride?: EngineId;
         customHtmlOverride?: string;
         firstBuildAskedOverride?: boolean;
+        skipUserBubble?: boolean;
       }
     ) => {
       const activeConfig = options?.configOverride ?? config;
@@ -405,7 +406,9 @@ export const GameEditorView = memo(function GameEditorView({
 
       setMessages((prev) => [
         ...prev,
-        { id: `user-${Date.now()}`, role: 'user', text: userText },
+        ...(options?.skipUserBubble
+          ? []
+          : [{ id: `user-${Date.now()}`, role: 'user' as const, text: userText }]),
         {
           id: liveThinkId,
           role: 'thinking',
@@ -892,7 +895,7 @@ export const GameEditorView = memo(function GameEditorView({
                               const rt = msg.retryText!;
                               const opts = msg.retryOptions;
                               setMessages((prev) => prev.filter((m) => m.id !== msg.id));
-                              void sendMessage(rt, opts);
+                              void sendMessage(rt, { ...opts, skipUserBubble: true });
                             }}
                             className="mt-3 h-9 rounded-full bg-white px-4 text-[12px] font-extrabold text-[#09090B] cursor-pointer active:scale-95 transition-transform disabled:opacity-50 will-change-transform"
                           >

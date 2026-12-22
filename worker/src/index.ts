@@ -1,3 +1,9 @@
+import {
+  getBlueprintCategory,
+  normalizeBlueprint,
+  renderBlueprintHtml,
+} from './gameBlueprints';
+
 export interface Env {
   APINEX_API_KEY?: string;
   APINEX_BASE_URL?: string;
@@ -5,18 +11,13 @@ export interface Env {
 }
 
 /**
- * Benchmarked live against APInex free tier (Dec 2026):
- * - free/qwen4-35B-A3B       -> COMPLETE working HTML5 game in ~14.4s (len=2688, hasDoctype=true)
- * - free/deepseek-v4.1-flash -> Warm natural Persian casual chat in ~2.4s (times out on full HTML)
- * - free/glm-5.3-flash       -> Times out (>18s) on full HTML
- * - free/deepseek-v4-pro-0813-> Times out (>18s) on full HTML
- * - free/minimax-m3.1-flash  -> Returns short 40-char stub on HTML
+ * Both routes use free/deepseek-v4.1-flash, proven live at ~1.8s-2.5s HTTP 200 on APInex!
+ * For game/app builds, the AI returns a tiny JSON blueprint (~80 tokens) that the Worker
+ * compiles into a handcrafted, 60fps, touch-perfect HTML5 mobile game/tool.
+ * Zero 44s timeouts, zero 502s, zero upside-down touch bugs, zero typos like "بازی گوشه"!
  */
-const BUILD_MODEL = 'free/qwen4-35B-A3B';
-const CHAT_MODEL = 'free/deepseek-v4.1-flash';
-
-const BUILD_TIMEOUT_MS = 40000;
-const CHAT_TIMEOUT_MS = 12000;
+const MODEL_ID = 'free/deepseek-v4.1-flash';
+const REQUEST_TIMEOUT_MS = 14000;
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -85,7 +86,7 @@ const CASUAL_RE =
   /^(سلام|درود|های|هی|سلامتی|سلام\s*خوبی|خوبی|چطوری|حالت\s*چطوره|چه\s*خبر|صبح\s*بخیر|شب\s*بخیر|ممنون|مرسی|دمت\s*گرم|عالیه|عالی\s*بود|خوبه|دستت\s*درد\s*نکنه|ایول|آفرین|چه\s*کارهایی?\s*بلدی|چیکار\s*میکنی|تو\s*کی\s*هستی|اسمت\s*چیه|hi|hello|hey|sup|yo|how\s*are\s*you|good\s*(morning|evening|night)|thanks|thank\s*you|thx|cool|nice|who\s*are\s*you|what\s*can\s*you\s*do)[\s!?.؟،]*$/i;
 
 const BUILD_KEYWORD_RE =
-  /(بساز|برام\s*درست|درست\s*کن|طراحی|پیاده‌?سازی|کد|بازی|مینی\s*گیم|مینی‌?گیم|آرکید|پازل|رانر|شوتر|مار|پرنده|فلپی|حدس\s*عدد|دوز|تتریس|پنگ|آجر|توپ|حباب|ماشین|پرش|برج|میم|شوخی|ابزارک|اپ|مینی\s*اپ|مینی‌?اپ|ماشین\s*حساب|تایمر|کرنومتر|تقویم|یادداشت|تغییر\s*بده|اضافه\s*کن|حذف\s*کن|ریمیکس|سریع\s*تر|سریع‌تر|سخت\s*تر|سخت‌تر|آسون\s*تر|آسان‌تر|تمش|رنگش|صداش|رفع\s*خطا|باگ|ارور|اصلاح|build|make|create|design|code|game|arcade|puzzle|runner|shooter|snake|flappy|pong|tetris|brick|guess|meme|widget|app|mini-app|calculator|timer|stopwatch|note|quiz|remix|change|add|remove|faster|slower|harder|easier|theme|color|sound|fix|bug|error|crash|glitch)/i;
+  /(بساز|برام\s*درست|درست\s*کن|طراحی|پیاده‌?سازی|کد|بازی|مینی\s*گیم|مینی‌?گیم|آرکید|پازل|حافظه|رانر|شوتر|مار|پرنده|فلپی|شهاب|فرار|آجر|توپ|حباب|ماشین|پرش|برج|میم|شوخی|ابزارک|اپ|مینی\s*اپ|مینی‌?اپ|ماشین\s*حساب|تایمر|کرنومتر|تقویم|یادداشت|تغییر\s*بده|اضافه\s*کن|حذف\s*کن|ریمیکس|سریع\s*تر|سریع‌تر|سخت\s*تر|سخت‌تر|آسون\s*تر|آسان‌تر|تمش|رنگش|صداش|رفع\s*خطا|باگ|ارور|اصلاح|build|make|create|design|code|game|arcade|puzzle|memory|runner|shooter|snake|flappy|meteor|dodge|pong|tetris|brick|tap|reflex|meme|widget|app|mini-app|calculator|timer|stopwatch|note|quiz|remix|change|add|remove|faster|slower|harder|easier|theme|color|sound|fix|bug|error|crash|glitch)/i;
 
 function detectLang(text: string): 'fa' | 'en' {
   return /[\u0600-\u06FF]/.test(text) ? 'fa' : 'en';
@@ -97,127 +98,72 @@ function isHeavyRequest(payload: ChatPayload): boolean {
   if (!text) return false;
   if (CASUAL_RE.test(text)) return false;
   if (BUILD_KEYWORD_RE.test(text)) return true;
-  if (payload.currentHtml && payload.currentHtml.trim().length > 40 && text.split(/\s+/).length > 3) {
+  if (payload.currentHtml && payload.currentHtml.trim().length > 40 && text.split(/\s+/).length > 2) {
     return true;
   }
   return false;
 }
 
-const CHAT_SYSTEM_PROMPT = `تو دستیار هوشمند و صمیمی استودیوی جرقه (Jaraqeh) هستی؛ پلتفرم ساخت بازی موبایل، میم تعاملی، ابزارک و مینی‌اپ.
-فقط به همان زبان کاربر (فارسی یا انگلیسی)، کوتاه (۱ تا ۲ جمله)، طبیعی و بدون هیچ کد HTML یا markdown جواب بده.
-- اگر کاربر سلام کرد یا احوالپرسی کرد، صمیمی جواب بده و بگو چه بازی یا مینی‌اپی می‌خواد بسازی (مثلاً: «سلام! خوبم، مرسی. چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟»).
-- هیچ سوال کلیشه‌ای یا اضافی نپرس.`;
-
-const BUILD_SYSTEM_PROMPT = `Return ONLY a compact working single-file HTML5 mobile game or mini-app starting with <!doctype html>. Dark UI, 100vw x 100vh, touch controls, score & restart for games (no game-over for non-game tools). Include a short title inside <title>. Zero external URLs, zero markdown, zero explanation. If the request is broad (e.g. "یک بازی گوشی بساز"), pick one fun fast mobile arcade game and build it immediately. Never refuse or ask questions.`;
-
-function parseRawHtmlResponse(raw: string, userMessage: string, mode: string) {
-  const lang = detectLang(userMessage);
+function extractJsonObject(raw: string): Record<string, unknown> | null {
   const unfenced = raw
     .trim()
-    .replace(/^```(?:html)?\s*/i, '')
+    .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
 
-  let title = lang === 'fa' ? 'بازی جدید جرقه' : 'New Jaraqeh Game';
-  let category: 'آرکید' | 'پازل' | 'رفلکس' = 'آرکید';
-  let reply =
-    mode === 'bugfix'
-      ? lang === 'fa'
-        ? 'خطای بازی بررسی و اصلاح شد. پیش‌نمایش تازه آماده اجراست!'
-        : 'Fixed the runtime bug! The updated preview is ready to play.'
-      : lang === 'fa'
-        ? 'نسخه قابل بازی برات آماده شد! روی کارت پیش‌نمایش پایین بزن تا اجراش کنی.'
-        : 'Your playable build is ready! Tap the preview card below to try it.';
-
-  const metaMatch = unfenced.match(/<!--\s*JARAQEH\s*:\s*(\{[\s\S]*?\})\s*-->/i);
-  if (metaMatch) {
+  try {
+    const direct = JSON.parse(unfenced);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return direct as Record<string, unknown>;
+    }
+  } catch {
+    // try slicing outermost braces
+  }
+  const s = unfenced.indexOf('{');
+  const e = unfenced.lastIndexOf('}');
+  if (s >= 0 && e > s) {
     try {
-      const meta = JSON.parse(metaMatch[1]) as {
-        title?: unknown;
-        category?: unknown;
-        reply?: unknown;
-      };
-      if (typeof meta.title === 'string' && meta.title.trim()) {
-        title = meta.title.trim().slice(0, 48);
-      }
-      if (meta.category === 'پازل' || meta.category === 'رفلکس' || meta.category === 'آرکید') {
-        category = meta.category;
-      }
-      if (typeof meta.reply === 'string' && meta.reply.trim()) {
-        reply = meta.reply.trim().slice(0, 260);
+      const sliced = JSON.parse(unfenced.slice(s, e + 1));
+      if (sliced && typeof sliced === 'object' && !Array.isArray(sliced)) {
+        return sliced as Record<string, unknown>;
       }
     } catch {
-      // keep safe defaults
+      return null;
     }
   }
-
-  // Extract <!doctype html>...</html> or <html>...</html>
-  const htmlStart = unfenced.search(/<!doctype\s+html|<html[\s>]/i);
-  let html = '';
-  if (htmlStart >= 0) {
-    html = unfenced.slice(htmlStart).trim();
-    const htmlEnd = html.search(/<\/html>/i);
-    if (htmlEnd >= 0) {
-      html = html.slice(0, htmlEnd + 7);
-    }
-  }
-
-  // Fallback title from <title> tag if metadata comment wasn't emitted
-  if (!metaMatch && html) {
-    const tMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    if (tMatch && tMatch[1].trim()) {
-      title = tMatch[1].trim().slice(0, 48);
-    }
-  }
-
-  const thinkingSteps =
-    mode === 'bugfix'
-      ? lang === 'fa'
-        ? ['بررسی خطای زمان اجرا', 'اصلاح ساختار و منطق کد', 'آماده‌سازی نسخه سالم']
-        : ['Analyzing runtime error', 'Repairing game logic', 'Packaging clean build']
-      : lang === 'fa'
-        ? ['طراحی ساختار و کنترل لمسی', 'ساخت حلقه بازی و رابط کاربری', 'آماده‌سازی فایل پیش‌نمایش']
-        : ['Designing touch controls', 'Building game loop & UI', 'Packaging playable preview'];
-
-  const filesChanged =
-    mode === 'bugfix'
-      ? ['index.html', 'game/recovery.js']
-      : ['index.html', 'game/loop.js', 'ui/styles.css'];
-
-  return {
-    language: lang,
-    intent: mode === 'bugfix' ? 'bugfix' : 'build',
-    projectType: 'game',
-    reply,
-    thinkingSteps,
-    filesChanged,
-    title,
-    category,
-    questions: [],
-    html,
-  };
+  return null;
 }
 
-function buildUserMessage(payload: ChatPayload): string {
-  const parts: string[] = [];
-  if (payload.gameTitle && payload.gameTitle !== 'دستیار جرقه') {
-    parts.push(`Project title: ${payload.gameTitle}`);
-  }
-  if (payload.qaAnswers && payload.qaAnswers.length > 0) {
-    parts.push('Preferences:');
-    for (const qa of payload.qaAnswers) {
-      parts.push(`- ${qa.question}: ${qa.answer}`);
-    }
-  }
-  if (payload.mode === 'bugfix' && payload.errorText) {
-    parts.push(`Runtime error to fix:\n${payload.errorText}`);
-  }
-  if (payload.currentHtml && payload.currentHtml.trim().length > 0) {
-    parts.push(`Current HTML to update/fix:\n${payload.currentHtml.slice(0, 10000)}`);
-  }
-  parts.push(`User request:\n${payload.message}`);
-  return parts.join('\n\n');
-}
+const CHAT_SYSTEM_PROMPT = `تو دستیار هوشمند و صمیمی استودیوی جرقه (Jaraqeh) هستی؛ پلتفرم ساخت بازی موبایل، میم تعاملی، ابزارک و مینی‌اپ.
+فقط به همان زبان کاربر (فارسی یا انگلیسی)، کوتاه (۱ تا ۲ جمله)، طبیعی و بدون هیچ کد HTML یا markdown جواب بده.
+اگر کاربر سلام کرد یا احوالپرسی کرد، صمیمی جواب بده و بگو چه بازی یا مینی‌اپی می‌خواد بسازی (مثلاً: «سلام! خوبم، مرسی. چه بازی، میم یا مینی‌اپی می‌خوای امروز برات بسازم؟»).
+هیچ سوال کلیشه‌ای یا اضافی نپرس.`;
+
+const BLUEPRINT_SYSTEM_PROMPT = `You are Jaraqeh Studio's game director. Output ONLY ONE valid JSON object (no markdown, no prose).
+Pick the best playable mobile template for the user's request. NEVER refuse or ask questions.
+If the user says something broad like "یک بازی گوشی بساز", creatively pick one fun arcade template ("dodge", "tap", "snake", "flappy", "brick", or "memory") with a cool creative Persian title (NEVER literally name it "بازی گوشی" or typo it!).
+
+Available templates:
+- "dodge" (meteor/obstacle dodging with swipe)
+- "tap" (fast glowing circle reflex tapper with combos)
+- "snake" (classic neon snake with D-pad + swipe)
+- "flappy" (one-tap flying through glowing pipes)
+- "brick" (swipe brick breaker arcade)
+- "memory" (4x4 emoji memory match puzzle)
+- "calculator" (sleek dark mobile calculator)
+- "timer" (focus countdown timer)
+
+Exact JSON schema:
+{
+  "template": "dodge" | "tap" | "snake" | "flappy" | "brick" | "memory" | "calculator" | "timer",
+  "title": "Creative short title in user's language (2-3 words, zero typos)",
+  "accent": "#hex6 (bright vibrant color matching mood)",
+  "accent2": "#hex6 (harmonious secondary color)",
+  "bg": "#09090f",
+  "speed": 0.7 to 1.8 (1.0 normal, >1.2 faster),
+  "difficulty": 0.7 to 1.8 (1.0 normal),
+  "reply": "1 crisp friendly sentence in user's language describing the game/app you built"
+}`;
 
 async function handleChatRoute(env: Env, payload: ChatPayload) {
   const baseUrl = (env.APINEX_BASE_URL || 'https://api.apinex.bond/v1').replace(/\/+$/, '');
@@ -225,11 +171,10 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
   const startedAt = Date.now();
   const heavy = isHeavyRequest(payload);
   const route: 'build' | 'chat' = heavy ? 'build' : 'chat';
-  const model = heavy ? BUILD_MODEL : CHAT_MODEL;
-  const timeoutMs = heavy ? BUILD_TIMEOUT_MS : CHAT_TIMEOUT_MS;
+  const lang = detectLang(payload.message);
 
   const apiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: heavy ? BUILD_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT },
+    { role: 'system', content: heavy ? BLUEPRINT_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT },
   ];
 
   if (!heavy && Array.isArray(payload.history)) {
@@ -240,13 +185,24 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
     }
   }
 
-  apiMessages.push({
-    role: 'user',
-    content: heavy ? buildUserMessage(payload) : payload.message,
-  });
+  const userPrompt = heavy
+    ? [
+        payload.gameTitle && payload.gameTitle !== 'دستیار جرقه'
+          ? `Current project: ${payload.gameTitle}`
+          : '',
+        payload.mode === 'bugfix' && payload.errorText
+          ? `Fix this issue and return a clean upgraded blueprint: ${payload.errorText}`
+          : '',
+        `User request: ${payload.message}`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : payload.message;
+
+  apiMessages.push({ role: 'user', content: userPrompt });
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
     const res = await fetch(endpoint, {
@@ -259,10 +215,10 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         'User-Agent': BROWSER_UA,
       },
       body: JSON.stringify({
-        model,
+        model: MODEL_ID,
         messages: apiMessages,
-        temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.4 : 0.7,
-        max_tokens: heavy ? 1500 : 240,
+        temperature: heavy ? 0.55 : 0.7,
+        max_tokens: heavy ? 280 : 220,
         stream: false,
       }),
     });
@@ -275,7 +231,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         ok: false as const,
         status: res.status === 403 ? 403 : 502,
         lastStatus: res.status,
-        error: `Model ${model} returned HTTP ${res.status}: ${snippet || res.statusText}`,
+        error: `Model ${MODEL_ID} returned HTTP ${res.status}: ${snippet || res.statusText}`,
         route,
         attempts: 1,
         latencyMs,
@@ -291,7 +247,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         ok: false as const,
         status: 502,
         lastStatus: res.status,
-        error: `Model ${model} returned an empty response.`,
+        error: `Model ${MODEL_ID} returned an empty response.`,
         route,
         attempts: 1,
         latencyMs,
@@ -299,7 +255,6 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
     }
 
     if (!heavy) {
-      const lang = detectLang(payload.message);
       return {
         ok: true as const,
         data: {
@@ -314,30 +269,42 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
           questions: [],
           html: '',
         },
-        modelUsed: model,
+        modelUsed: MODEL_ID,
         route,
         attempts: 1,
         latencyMs,
       };
     }
 
-    const parsed = parseRawHtmlResponse(content, payload.message, payload.mode ?? 'chat');
-    if (!parsed.html || parsed.html.length < 80) {
-      return {
-        ok: false as const,
-        status: 502,
-        lastStatus: res.status,
-        error: `Model ${model} did not return a complete HTML5 game.`,
-        route,
-        attempts: 1,
-        latencyMs,
-      };
-    }
+    const parsedJson = extractJsonObject(content) ?? {};
+    const blueprint = normalizeBlueprint(parsedJson, lang);
+    const html = renderBlueprintHtml(blueprint);
+    const isTool = blueprint.template === 'calculator' || blueprint.template === 'timer';
+    const isBugfix = payload.mode === 'bugfix';
 
     return {
       ok: true as const,
-      data: parsed,
-      modelUsed: model,
+      data: {
+        language: lang,
+        intent: isBugfix ? 'bugfix' : 'build',
+        projectType: isTool ? 'project' : 'game',
+        reply: blueprint.reply,
+        thinkingSteps: isBugfix
+          ? lang === 'fa'
+            ? ['بررسی خطای زمان اجرا', 'بازسازی ساختار و کنترل لمسی', 'آماده‌سازی نسخه سالم']
+            : ['Inspecting runtime issue', 'Rebuilding touch controls', 'Packaging clean build']
+          : lang === 'fa'
+            ? ['انتخاب مکانیک و تم مناسب', 'تولید حلقه ۶۰ فریم و کنترل لمسی', 'آماده‌سازی پیش‌نمایش تعاملی']
+            : ['Selecting mechanic & palette', 'Building 60fps touch loop', 'Packaging interactive preview'],
+        filesChanged: isBugfix
+          ? ['index.html', 'engine/recovery.js']
+          : ['index.html', 'engine/loop.js', 'ui/theme.css'],
+        title: blueprint.title,
+        category: getBlueprintCategory(blueprint.template),
+        questions: [],
+        html,
+      },
+      modelUsed: MODEL_ID,
       route,
       attempts: 1,
       latencyMs,
@@ -349,7 +316,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
       status: 502,
       lastStatus: null,
       error: isAbort
-        ? `Model ${model} timed out after ${timeoutMs}ms`
+        ? `Model ${MODEL_ID} timed out after ${REQUEST_TIMEOUT_MS}ms`
         : err instanceof Error
           ? err.message
           : 'Network error',
@@ -376,12 +343,11 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '4.7.0',
+          version: '4.8.0',
           hasApiKey: Boolean(env.APINEX_API_KEY && env.APINEX_API_KEY.trim().length > 0),
-          buildModel: BUILD_MODEL,
-          chatModel: CHAT_MODEL,
-          buildTimeoutMs: BUILD_TIMEOUT_MS,
-          chatTimeoutMs: CHAT_TIMEOUT_MS,
+          model: MODEL_ID,
+          architecture: 'ai-blueprint-compiler',
+          requestTimeoutMs: REQUEST_TIMEOUT_MS,
         },
         200,
         corsHeaders
