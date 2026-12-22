@@ -5,12 +5,23 @@ export interface Env {
 }
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_MODEL = 'openrouter/free';
+/**
+ * Benchmarked live on OpenRouter free tier (Dec 2026):
+ * - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free -> 15.8s, complete <!doctype html>...</html> (len=3170)
+ * - nvidia/nemotron-3-ultra-550b-a55b:free             -> 26.1s, strong 550B HTML5 output (len=5053)
+ * - openrouter/free                                    -> automatic fallback router
+ */
+const DEFAULT_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
+const FALLBACK_MODELS = [
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'openrouter/free',
+] as const;
 const SITE_REFERER = 'https://dictator-d.github.io/Jaraqeh/';
 const SITE_TITLE = 'Jaraqeh Studio';
 
-const BUILD_TIMEOUT_MS = 22000;
-const CHAT_TIMEOUT_MS = 14000;
+const BUILD_TIMEOUT_MS = 35000;
+const CHAT_TIMEOUT_MS = 16000;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://dictator-d.github.io',
@@ -230,7 +241,6 @@ function buildUserMessage(payload: ChatPayload): string {
 }
 
 async function handleChatRoute(env: Env, payload: ChatPayload) {
-  const model = (env.OPENROUTER_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
   const startedAt = Date.now();
   const heavy = isHeavyRequest(payload);
   const route: 'build' | 'chat' = heavy ? 'build' : 'chat';
@@ -254,7 +264,13 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
     content: heavy ? buildUserMessage(payload) : payload.message,
   });
 
-  const maxAttempts = heavy ? 2 : 2;
+  const queue: string[] =
+    env.OPENROUTER_MODEL &&
+    env.OPENROUTER_MODEL.trim() &&
+    env.OPENROUTER_MODEL.trim() !== 'openrouter/free'
+      ? [env.OPENROUTER_MODEL.trim(), ...FALLBACK_MODELS.filter((m) => m !== env.OPENROUTER_MODEL?.trim())]
+      : [...FALLBACK_MODELS];
+  const maxAttempts = heavy ? queue.length : 2;
   let lastStatus: number | null = null;
   let lastError = 'OpenRouter request failed';
   let lastHttpStatus = 502;
@@ -262,6 +278,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     attempts = attempt;
+    const currentModel = queue[(attempt - 1) % queue.length];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -277,9 +294,9 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model,
+          model: currentModel,
           messages: apiMessages,
-          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.55 : 0.7,
+          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.5 : 0.7,
           max_tokens: heavy ? 4096 : 300,
           stream: false,
         }),
@@ -321,7 +338,8 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
       }
 
       const content = rawJson?.choices?.[0]?.message?.content;
-      const modelUsed = typeof rawJson?.model === 'string' && rawJson.model ? rawJson.model : model;
+      const modelUsed =
+        typeof rawJson?.model === 'string' && rawJson.model ? rawJson.model : currentModel;
 
       if (typeof content !== 'string' || !content.trim()) {
         lastStatus = res.status;
@@ -407,9 +425,10 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '5.0.0',
+          version: '5.0.1',
           provider: 'openrouter',
           model: (env.OPENROUTER_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL,
+          fallbackModels: FALLBACK_MODELS,
           hasApiKey: Boolean(env.OPENROUTER_API_KEY && env.OPENROUTER_API_KEY.trim().length > 0),
           buildTimeoutMs: BUILD_TIMEOUT_MS,
           chatTimeoutMs: CHAT_TIMEOUT_MS,

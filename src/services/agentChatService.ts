@@ -554,8 +554,8 @@ export const workerAgentChatAdapter: AgentChatAdapter = {
     }
 
     const controller = new AbortController();
-    // Match Worker 45s OpenRouter build timeout + network buffer
-    const timer = window.setTimeout(() => controller.abort(), 48000);
+    // Generous outer timeout for OpenRouter Nemotron build + fallback
+    const timer = window.setTimeout(() => controller.abort(), 65000);
     try {
       const res = await fetch(`${workerBase}/api/chat`, {
         method: 'POST',
