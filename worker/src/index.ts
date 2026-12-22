@@ -5,33 +5,11 @@ export interface Env {
 }
 
 /**
- * Heavy coding / game / project / bugfix routing queue.
- * Working free models are tried first so we never burn APInex RPM quota on 402-only models.
+ * Single locked model for all requests (no multi-model failover rotation).
  */
-const BUILD_FAILOVER_MODELS = [
-  'free/deepseek-v4.1-flash',
-  'free/glm-5.3-flash',
-  'free/qwen4-35B-A3B',
-  'free/minimax-m3.1-flash',
-  'free/deepseek-v4-pro-0813',
-  'free/gemini-3.8-flash',
-  'free/claude-sonnet-4.6',
-] as const;
+const LOCKED_MODEL = 'free/deepseek-v4.1-flash';
 
-/**
- * Light casual chat / greeting routing queue (fastest & lightest first).
- */
-const CHAT_FAILOVER_MODELS = [
-  'free/minimax-m3.1-flash',
-  'free/qwen4-35B-A3B',
-  'free/glm-5.3-flash',
-  'free/deepseek-v4.1-flash',
-  'free/deepseek-v4-pro-0813',
-  'free/gemini-3.8-flash',
-  'free/claude-sonnet-4.6',
-] as const;
-
-const PER_MODEL_TIMEOUT_MS = 4000;
+const REQUEST_TIMEOUT_MS = 22000;
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -114,8 +92,8 @@ function isHeavyRequest(payload: ChatPayload): boolean {
   return false;
 }
 
-function selectModelQueue(payload: ChatPayload): readonly string[] {
-  return isHeavyRequest(payload) ? BUILD_FAILOVER_MODELS : CHAT_FAILOVER_MODELS;
+function selectModelQueue(): readonly string[] {
+  return [LOCKED_MODEL];
 }
 
 const SYSTEM_PROMPT = `تو دستیار هوشمند و مهندس بازی استودیوی جرقه (Jaraqeh) هستی؛ پلتفرم ساخت بازی موبایل، میم تعاملی، ابزارک و مینی‌اپ.
@@ -251,7 +229,7 @@ async function callApinexWithFailover(
 
   const heavy = isHeavyRequest(payload);
   const route: 'build' | 'chat' = heavy ? 'build' : 'chat';
-  const modelQueue = selectModelQueue(payload);
+  const modelQueue = selectModelQueue();
 
   const apiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -271,7 +249,7 @@ async function callApinexWithFailover(
     const model = modelQueue[i];
     const attemptStart = Date.now();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
       const res = await fetch(endpoint, {
@@ -359,7 +337,7 @@ async function callApinexWithFailover(
         model,
         status: null,
         reason: isAbort
-          ? `Timeout after ${PER_MODEL_TIMEOUT_MS}ms`
+          ? `Timeout after ${REQUEST_TIMEOUT_MS}ms`
           : err instanceof Error
             ? err.message
             : 'Network error',
@@ -374,7 +352,7 @@ async function callApinexWithFailover(
   return {
     ok: false,
     status: last?.status === 403 ? 403 : 502,
-    error: `All ${modelQueue.length} models failed. Last error: ${last?.reason ?? 'Unknown error'}`,
+    error: `Model ${LOCKED_MODEL} failed: ${last?.reason ?? 'Unknown error'}`,
     route,
     lastStatus: last?.status ?? null,
     attempts: failures.length,
@@ -397,12 +375,11 @@ export default {
         {
           ok: true,
           service: 'jaraqeh-api',
-          version: '4.6.0',
+          version: '4.6.1',
           hasApiKey: Boolean(env.APINEX_API_KEY && env.APINEX_API_KEY.trim().length > 0),
-          modelsCount: BUILD_FAILOVER_MODELS.length,
-          buildModels: BUILD_FAILOVER_MODELS,
-          chatModels: CHAT_FAILOVER_MODELS,
-          perModelTimeoutMs: PER_MODEL_TIMEOUT_MS,
+          lockedModel: LOCKED_MODEL,
+          modelsCount: 1,
+          requestTimeoutMs: REQUEST_TIMEOUT_MS,
         },
         200,
         corsHeaders

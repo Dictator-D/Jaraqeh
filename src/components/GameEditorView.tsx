@@ -163,6 +163,7 @@ export const GameEditorView = memo(function GameEditorView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TweakableMiniGameEngine | null>(null);
   const timersRef = useRef<number[]>([]);
+  const initialAutoSentRef = useRef<string | null>(null);
   const keyboardInset = useVisualViewportInset(open);
 
   const gameHandleTag = useMemo(
@@ -374,13 +375,29 @@ export const GameEditorView = memo(function GameEditorView({
   );
 
   const sendMessage = useCallback(
-    async (rawText: string, options?: { forceBugFix?: boolean; errorText?: string }) => {
-      if (!target || !config || isThinking) return;
+    async (
+      rawText: string,
+      options?: {
+        forceBugFix?: boolean;
+        errorText?: string;
+        configOverride?: GameConfig;
+        titleOverride?: string;
+        engineIdOverride?: EngineId;
+        customHtmlOverride?: string;
+        firstBuildAskedOverride?: boolean;
+      }
+    ) => {
+      const activeConfig = options?.configOverride ?? config;
+      if (!target || !activeConfig || isThinking) return;
       const forceBugFix = Boolean(options?.forceBugFix);
       const text = rawText.trim();
       if (!text && !forceBugFix) return;
 
       const userText = text || 'رفع خطا و اصلاح بازی';
+      const activeTitle = options?.titleOverride ?? (title || target.title);
+      const activeEngineId = options?.engineIdOverride ?? engineId;
+      const activeCustomHtml = options?.customHtmlOverride ?? customHtml;
+      const activeFirstBuildAsked = options?.firstBuildAskedOverride ?? firstBuildAsked;
       const liveThinkId = `live-think-${Date.now()}`;
       setInput('');
       setIsThinking(true);
@@ -392,19 +409,19 @@ export const GameEditorView = memo(function GameEditorView({
         {
           id: liveThinkId,
           role: 'thinking',
-          text: 'دارم فکر می‌کنم و دنبال یک سرور معتبر می‌گردم...',
+          text: 'در حال فکر کردن...',
         },
       ]);
 
       const response = await agentChatService.respond({
         gameId: target.id,
-        gameTitle: title || target.title,
-        engineId,
-        currentConfig: config,
-        currentHtml: customHtml,
+        gameTitle: activeTitle,
+        engineId: activeEngineId,
+        currentConfig: activeConfig,
+        currentHtml: activeCustomHtml,
         messageText: userText,
         errorText: options?.errorText ?? previewError ?? undefined,
-        isFirstMessage: !firstBuildAsked,
+        isFirstMessage: !activeFirstBuildAsked,
         isNewGameSource: target.source !== 'remix' && target.source !== 'draft',
         forceBugFix,
         mode: forceBugFix ? 'bugfix' : 'chat',
@@ -531,14 +548,33 @@ export const GameEditorView = memo(function GameEditorView({
       }
     }
 
-    if (target.initialPrompt && target.initialPrompt.trim()) {
-      const initText = target.initialPrompt.trim();
-      const tid = window.setTimeout(() => {
-        void sendMessage(initText);
-      }, 180);
-      timersRef.current.push(tid);
+    if (initialAutoSentRef.current !== target.id) {
+      initialAutoSentRef.current = null;
     }
   }, [open, target?.id, target?.source]);
+
+  // Fire initialPrompt strictly ONCE per target using fresh hydrated values (fixes blank first-message bug)
+  useEffect(() => {
+    if (!open || !target || !target.initialPrompt || !target.initialPrompt.trim()) return;
+    if (!config) return;
+    if (initialAutoSentRef.current === target.id) return;
+    initialAutoSentRef.current = target.id;
+    const initText = target.initialPrompt.trim();
+    const isChatOnly = target.source === 'chat';
+    const cleanTitle = isChatOnly
+      ? 'دستیار جرقه'
+      : normalizeRemixTitle(target.title, target.source === 'remix');
+    void sendMessage(initText, {
+      configOverride: {
+        ...target.config,
+        palette: { ...target.config.palette },
+      },
+      titleOverride: cleanTitle,
+      engineIdOverride: target.customHtml ? 'custom-html' : target.engineId,
+      customHtmlOverride: target.customHtml,
+      firstBuildAskedOverride: Boolean(target.firstPromptAsked),
+    });
+  }, [open, target?.id, target?.initialPrompt, config, sendMessage]);
 
   // Mount native Canvas engine inside bottom-to-top Preview Sheet (for non-HTML games only)
   useEffect(() => {
