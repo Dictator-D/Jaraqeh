@@ -110,28 +110,10 @@ const CHAT_SYSTEM_PROMPT = `تو دستیار هوشمند و صمیمی است�
 اگر کاربر سلام کرد یا احوالپرسی کرد، صمیمی جواب بده و بپرس چه بازی یا مینی‌اپی می‌خواد بسازی.
 هیچ سوال کلیشه‌ای یا اضافی نپرس و هیچ بازی‌ای روی احوال‌پرسی نساز.`;
 
-const BUILD_SYSTEM_PROMPT = `You are Jaraqeh Studio's senior mobile HTML5 game and mini-app engineer.
-Your job is to WRITE REAL, CUSTOM, COMPLETE, PLAYABLE single-file HTML5 code from scratch for the user's exact request.
-NEVER ask cliché or clarifying questions. NEVER refuse or say the request is too vague.
-If the request is broad (like "یک بازی گوشی بساز" / "make a mobile game"), invent ONE original, fun, visually crisp, genuinely playable mobile game (e.g., gravity orbital slingshot, color-switching lane runner, neon brick breaker, space shooter, word/number puzzle, falling catcher, or timing tower) and build it completely from scratch.
-
-STRICT OUTPUT FORMAT (no markdown code fences, no extra prose outside the format):
-Line 1:
-<!--JARAQEH:{"title":"Creative 2-3 word title in user language","category":"آرکید","reply":"One natural short sentence in user language describing the exact game/app you coded"}-->
-(category MUST be one of: "آرکید", "پازل", "رفلکس")
-Line 2 onward:
-The complete standalone HTML5 document starting with <!doctype html> and ending with </html>.
-
-ENGINEERING REQUIREMENTS:
-- Inline <style> and <script> ONLY. ZERO external URLs, CDNs, fonts, or images.
-- Responsive dark mobile UI filling 100vw x 100vh with overflow: hidden and touch-action: none/manipulation.
-- Proper DPR-scaled <canvas> or clean mobile DOM layout; smooth delta-time requestAnimationFrame loop for games.
-- Intuitive touch/pointer controls (pointerdown/pointermove/pointerup or on-screen buttons; watch Y-axis orientation carefully).
-- For games: clear score, game-over detection, instant restart that properly resets ALL timers/state, escalating fun, juicy particles/feedback.
-- For non-game tools/apps/memes (calculator, timer, notes, quiz, interactive meme, etc.): clean working utility/UI with NO unrelated lives or game-over screens.
-- Safe storage: wrap any localStorage access in try/catch (sandboxed iframe safe).
-- ZERO console errors, NO alert()/confirm()/prompt().
-- For bugfixes: inspect errorText and currentHtml, fix the exact root cause, and return the repaired full HTML5 document.`;
+const BUILD_SYSTEM_PROMPT = `You are Jaraqeh Studio's game coder. Output ONLY ONE valid standalone mobile HTML5 game or mini-app starting with <!doctype html> and ending with </html> (no markdown fences, no prose).
+- Dark mobile UI, 100vw x 100vh, overflow: hidden, DPR canvas or clean DOM, touch/pointer controls, score + game-over + restart for games (no game-over for tools).
+- Wrap any localStorage access in try/catch. Zero external URLs, zero alert()/confirm()/prompt().
+- Put a short creative Persian/English title inside <title>. Never refuse or ask questions. For broad requests, invent one unique fun mobile game from scratch.`;
 
 function parseRawHtmlResponse(raw: string, userMessage: string, mode: string) {
   const lang = detectLang(userMessage);
@@ -296,8 +278,8 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
         body: JSON.stringify({
           model: currentModel,
           messages: apiMessages,
-          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.5 : 0.7,
-          max_tokens: heavy ? 4096 : 300,
+          temperature: payload.mode === 'bugfix' ? 0.25 : heavy ? 0.45 : 0.7,
+          max_tokens: heavy ? 2000 : 280,
           stream: false,
         }),
       });
