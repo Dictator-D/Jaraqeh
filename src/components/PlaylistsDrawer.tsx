@@ -1,6 +1,56 @@
-import { memo, startTransition, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useState } from 'react';
 import type { GameItem } from '../types/app';
 import { toPersianDigits } from '../data/initialData';
+
+interface WebkitDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenEnabled?: boolean;
+}
+
+interface WebkitElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+function isRunningAsApp(): boolean {
+  if (typeof window === 'undefined') return true;
+  const dmStandalone = window.matchMedia?.('(display-mode: standalone)').matches ?? false;
+  const dmFullscreen = window.matchMedia?.('(display-mode: fullscreen)').matches ?? false;
+  const dmMinimalUi = window.matchMedia?.('(display-mode: minimal-ui)').matches ?? false;
+  const dmWco = window.matchMedia?.('(display-mode: window-controls-overlay)').matches ?? false;
+  const iosStandalone = Boolean(
+    (window.navigator as Navigator & { standalone?: boolean }).standalone
+  );
+  const isTwa = typeof document !== 'undefined' && document.referrer.startsWith('android-app://');
+  const ua = navigator.userAgent || '';
+  const isWebView = /;\s*wv\)/i.test(ua);
+  const win = window as Window & {
+    Android?: unknown;
+    Capacitor?: unknown;
+    ReactNativeWebView?: unknown;
+  };
+  const hasNativeBridge = Boolean(win.Android || win.Capacitor || win.ReactNativeWebView);
+
+  return dmStandalone || dmFullscreen || dmMinimalUi || dmWco || iosStandalone || isTwa || isWebView || hasNativeBridge;
+}
+
+function canUseFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as WebkitDocument;
+  const el = document.documentElement as WebkitElement;
+  return Boolean(
+    doc.fullscreenEnabled ||
+      doc.webkitFullscreenEnabled ||
+      typeof el.requestFullscreen === 'function' ||
+      typeof el.webkitRequestFullscreen === 'function'
+  );
+}
+
+function getIsFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as WebkitDocument;
+  return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+}
 import {
   BookmarkIcon,
   JaraqehWordmark,
@@ -62,7 +112,58 @@ export const PlaylistsDrawer = memo(function PlaylistsDrawer({
   onOpenHistory,
 }: PlaylistsDrawerProps) {
   const [scope, setScope] = useState<'all' | 'mine' | 'following'>('all');
+  const [showFullscreenBtn, setShowFullscreenBtn] = useState<boolean>(
+    () => !isRunningAsApp() && canUseFullscreen()
+  );
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => getIsFullscreen());
   const instantClass = springEnabled ? '' : 'sheet-instant';
+
+  useEffect(() => {
+    const syncState = () => {
+      setShowFullscreenBtn(!isRunningAsApp() && canUseFullscreen());
+      setIsFullscreen(getIsFullscreen());
+    };
+    syncState();
+
+    document.addEventListener('fullscreenchange', syncState);
+    document.addEventListener('webkitfullscreenchange', syncState);
+
+    const mqStandalone = window.matchMedia?.('(display-mode: standalone)');
+    const mqFullscreen = window.matchMedia?.('(display-mode: fullscreen)');
+    mqStandalone?.addEventListener?.('change', syncState);
+    mqFullscreen?.addEventListener?.('change', syncState);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', syncState);
+      document.removeEventListener('webkitfullscreenchange', syncState);
+      mqStandalone?.removeEventListener?.('change', syncState);
+      mqFullscreen?.removeEventListener?.('change', syncState);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      const doc = document as WebkitDocument;
+      const el = document.documentElement as WebkitElement;
+      if (getIsFullscreen()) {
+        if (typeof doc.exitFullscreen === 'function') {
+          await doc.exitFullscreen();
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          await doc.webkitExitFullscreen();
+        }
+      } else {
+        if (typeof el.requestFullscreen === 'function') {
+          await el.requestFullscreen({ navigationUI: 'hide' });
+        } else if (typeof el.webkitRequestFullscreen === 'function') {
+          await el.webkitRequestFullscreen();
+        }
+      }
+      setIsFullscreen(getIsFullscreen());
+      onClose();
+    } catch {
+      // Some mobile browsers may reject fullscreen silently if not supported
+    }
+  }, [onClose]);
 
   return (
     <>
@@ -211,7 +312,54 @@ export const PlaylistsDrawer = memo(function PlaylistsDrawer({
         </div>
 
         {/* Quick jump list */}
-        <div className="mt-auto pt-6">
+        <div className="mt-auto pt-6 flex flex-col gap-2.5">
+          {showFullscreenBtn && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="glass-static flex h-[44px] w-full items-center justify-between rounded-full px-4 text-[13px] font-semibold text-white cursor-pointer active:scale-[0.98] transition-transform"
+            >
+              <span className="flex items-center gap-2">
+                {isFullscreen ? (
+                  <svg
+                    width={17}
+                    height={17}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                    <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                    <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                    <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                  </svg>
+                ) : (
+                  <svg
+                    width={17}
+                    height={17}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M15 3h6v6" />
+                    <path d="M9 21H3v-6" />
+                    <path d="M21 3l-7 7" />
+                    <path d="M3 21l7-7" />
+                  </svg>
+                )}
+                {isFullscreen ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه'}
+              </span>
+              <span className="text-[10.5px] font-medium text-white/50">مرورگر</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
