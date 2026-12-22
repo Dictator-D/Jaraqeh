@@ -11,6 +11,24 @@ interface HybridSandboxFrameProps {
 
 const SANDBOX_BRIDGE_SCRIPT = `<script>
 (function(){
+  try {
+    var __t = '__jrq_t__';
+    window.localStorage.setItem(__t, '1');
+    window.localStorage.removeItem(__t);
+  } catch (_) {
+    try {
+      var __mem = Object.create(null);
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: function(k) { return Object.prototype.hasOwnProperty.call(__mem, k) ? __mem[k] : null; },
+          setItem: function(k, v) { __mem[k] = String(v); },
+          removeItem: function(k) { delete __mem[k]; },
+          clear: function() { __mem = Object.create(null); }
+        }
+      });
+    } catch (__) {}
+  }
   var _paused = false;
   var _origRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
   var _pendingRAF = [];

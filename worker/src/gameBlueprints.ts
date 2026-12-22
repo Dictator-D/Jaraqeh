@@ -132,7 +132,8 @@ function renderDodge(bp: GameBlueprint): string {
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),scEl=document.getElementById('sc'),bsEl=document.getElementById('bs'),ov=document.getElementById('ov'),msg=document.getElementById('msg'),go=document.getElementById('go');
 const KEY='jrq_dodge_best',SPD=${bp.speed},DIF=${bp.difficulty},A='${bp.accent}',A2='${bp.accent2}';
-let W=0,H=0,dpr=1,run=false,sc=0,best=+localStorage.getItem(KEY)||0,px=0,tx=0,obs=[],stars=[],parts=[],tSpawn=0,tStar=0,last=0;
+const gb=()=>{try{return +localStorage.getItem(KEY)||0}catch{return 0}},sb=v=>{try{localStorage.setItem(KEY,v)}catch{}};
+let W=0,H=0,dpr=1,run=false,sc=0,best=gb(),px=0,tx=0,obs=[],stars=[],parts=[],tSpawn=0,tStar=0,last=0;
 bsEl.textContent=best;
 function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;x.setTransform(dpr,0,0,dpr,0,0);if(!px){px=W/2;tx=W/2;}}
 addEventListener('resize',resize);resize();
@@ -140,7 +141,7 @@ function move(e){tx=Math.max(26,Math.min(W-26,e.clientX));}
 c.addEventListener('pointerdown',move);c.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')move(e);});
 function burst(bx,by,col){for(let i=0;i<10;i++){const a=Math.random()*6.28,v=60+Math.random()*140;parts.push({x:bx,y:by,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:.45,col});}}
 function start(){sc=0;obs=[];stars=[];parts=[];tSpawn=0;tStar=0;px=W/2;tx=W/2;scEl.textContent=0;run=true;ov.classList.add('hidden');last=performance.now();}
-function over(){run=false;if(sc>best){best=sc;localStorage.setItem(KEY,best);bsEl.textContent=best;}msg.textContent='امتیاز این دست: '+sc;go.textContent='بازی دوباره';ov.classList.remove('hidden');}
+function over(){run=false;if(sc>best){best=sc;sb(best);bsEl.textContent=best;}msg.textContent='امتیاز این دست: '+sc;go.textContent='بازی دوباره';ov.classList.remove('hidden');}
 go.addEventListener('click',start);
 function loop(now){
   requestAnimationFrame(loop);
@@ -192,7 +193,7 @@ function loop(now){
   x.fillStyle='${bp.bg}';x.fillRect(0,0,W,H);
   if(run){
     timeLeft-=dt;tmEl.textContent=Math.max(0,Math.ceil(timeLeft));
-    if(timeLeft<=0){run=false;const best=Math.max(+localStorage.getItem('jrq_tap_best')||0,sc);localStorage.setItem('jrq_tap_best',best);msg.textContent='امتیاز: '+sc+' · رکورد: '+best;go.textContent='دوباره';ov.classList.remove('hidden');}
+    if(timeLeft<=0){run=false;let prev=0;try{prev=+localStorage.getItem('jrq_tap_best')||0}catch{}const best=Math.max(prev,sc);try{localStorage.setItem('jrq_tap_best',best)}catch{}msg.textContent='امتیاز: '+sc+' · رکورد: '+best;go.textContent='دوباره';ov.classList.remove('hidden');}
     spawn-=dt;if(spawn<=0&&targs.length<4){addT();spawn=.75/SPD;}
     for(let i=targs.length-1;i>=0;i--){const o=targs[i];o.life-=dt;if(o.life<=0){targs.splice(i,1);combo=0;}}
   }
@@ -218,7 +219,8 @@ function renderSnake(bp: GameBlueprint): string {
 <script>
 const c=document.getElementById('board'),x=c.getContext('2d'),scEl=document.getElementById('sc'),bsEl=document.getElementById('bs'),ov=document.getElementById('ov'),msg=document.getElementById('msg'),go=document.getElementById('go');
 const N=16,S=c.width/N,A='${bp.accent}',A2='${bp.accent2}',KEY='jrq_snake_best';
-let snake=[],dir={x:1,y:0},next={x:1,y:0},food={x:8,y:8},sc=0,best=+localStorage.getItem(KEY)||0,run=false,timer=0,last=0,sx=0,sy=0;
+const gb=()=>{try{return +localStorage.getItem(KEY)||0}catch{return 0}},sb=v=>{try{localStorage.setItem(KEY,v)}catch{}};
+let snake=[],dir={x:1,y:0},next={x:1,y:0},food={x:8,y:8},sc=0,best=gb(),run=false,timer=0,last=0,sx=0,sy=0;
 bsEl.textContent=best;
 function spawnFood(){do{food={x:Math.floor(Math.random()*N),y:Math.floor(Math.random()*N)};}while(snake.some(p=>p.x===food.x&&p.y===food.y));}
 function setDir(dx,dy){if(dx===-dir.x&&dy===-dir.y)return;next={x:dx,y:dy};}
@@ -227,7 +229,7 @@ addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;});
 addEventListener('pointerup',e=>{const dx=e.clientX-sx,dy=e.clientY-sy;if(Math.hypot(dx,dy)<28)return;if(Math.abs(dx)>Math.abs(dy))setDir(dx>0?1:-1,0);else setDir(0,dy>0?1:-1);});
 function start(){snake=[{x:8,y:8},{x:7,y:8},{x:6,y:8}];dir={x:1,y:0};next={x:1,y:0};sc=0;scEl.textContent=0;spawnFood();run=true;ov.classList.add('hidden');last=performance.now();}
 go.addEventListener('click',start);
-function step(){dir=next;const h={x:(snake[0].x+dir.x+N)%N,y:(snake[0].y+dir.y+N)%N};if(snake.some(p=>p.x===h.x&&p.y===h.y)){run=false;if(sc>best){best=sc;localStorage.setItem(KEY,best);bsEl.textContent=best;}msg.textContent='امتیاز: '+sc;go.textContent='دوباره';ov.classList.remove('hidden');return;}snake.unshift(h);if(h.x===food.x&&h.y===food.y){sc+=10;scEl.textContent=sc;spawnFood();}else snake.pop();}
+function step(){dir=next;const h={x:(snake[0].x+dir.x+N)%N,y:(snake[0].y+dir.y+N)%N};if(snake.some(p=>p.x===h.x&&p.y===h.y)){run=false;if(sc>best){best=sc;sb(best);bsEl.textContent=best;}msg.textContent='امتیاز: '+sc;go.textContent='دوباره';ov.classList.remove('hidden');return;}snake.unshift(h);if(h.x===food.x&&h.y===food.y){sc+=10;scEl.textContent=sc;spawnFood();}else snake.pop();}
 function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05)||.016;last=now;if(run){timer+=dt;const spd=Math.max(.085,(.16/${bp.speed})-sc*.0006);if(timer>=spd){timer=0;step();}}x.fillStyle='#0f111a';x.fillRect(0,0,c.width,c.height);x.fillStyle=A2;x.beginPath();x.arc(food.x*S+S/2,food.y*S+S/2,S*.38,0,6.28);x.fill();snake.forEach((p,i)=>{x.fillStyle=i===0?'#fff':A;x.beginPath();x.roundRect(p.x*S+2,p.y*S+2,S-4,S-4,5);x.fill();});}
 requestAnimationFrame(loop);
 </script></body></html>`;
@@ -242,13 +244,14 @@ function renderFlappy(bp: GameBlueprint): string {
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),scEl=document.getElementById('sc'),bsEl=document.getElementById('bs'),ov=document.getElementById('ov'),msg=document.getElementById('msg'),go=document.getElementById('go');
 const A='${bp.accent}',A2='${bp.accent2}',KEY='jrq_flap_best',SPD=${bp.speed};
-let W=0,H=0,dpr=1,run=false,sc=0,best=+localStorage.getItem(KEY)||0,by=0,bv=0,pipes=[],tP=0,last=0;
+const gb=()=>{try{return +localStorage.getItem(KEY)||0}catch{return 0}},sb=v=>{try{localStorage.setItem(KEY,v)}catch{}};
+let W=0,H=0,dpr=1,run=false,sc=0,best=gb(),by=0,bv=0,pipes=[],tP=0,last=0;
 bsEl.textContent=best;
 function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;x.setTransform(dpr,0,0,dpr,0,0);}
 addEventListener('resize',resize);resize();
 c.addEventListener('pointerdown',()=>{if(run)bv=-360;});
 function start(){sc=0;by=H/2;bv=-200;pipes=[];tP=0;scEl.textContent=0;run=true;ov.classList.add('hidden');last=performance.now();}
-function over(){run=false;if(sc>best){best=sc;localStorage.setItem(KEY,best);bsEl.textContent=best;}msg.textContent='امتیاز: '+sc;go.textContent='دوباره';ov.classList.remove('hidden');}
+function over(){run=false;if(sc>best){best=sc;sb(best);bsEl.textContent=best;}msg.textContent='امتیاز: '+sc;go.textContent='دوباره';ov.classList.remove('hidden');}
 go.addEventListener('click',start);
 function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05)||.016;last=now;x.fillStyle='${bp.bg}';x.fillRect(0,0,W,H);const bx=W*.28;if(run){bv+=980*dt;by+=bv*dt;if(by<18||by>H-18)over();tP-=dt;if(tP<=0){const gap=155,top=80+Math.random()*(H-gap-190);pipes.push({x:W+40,top,gap,passed:false});tP=1.55/SPD;}for(let i=pipes.length-1;i>=0;i--){const p=pipes[i];p.x-=190*SPD*dt;if(!p.passed&&p.x+54<bx){p.passed=true;sc++;scEl.textContent=sc;}if(bx+14>p.x&&bx-14<p.x+54&&(by-14<p.top||by+14>p.top+p.gap))over();if(p.x<-70)pipes.splice(i,1);}}
 for(const p of pipes){x.fillStyle=A2;x.beginPath();x.roundRect(p.x,0,54,p.top,10);x.roundRect(p.x,p.top+p.gap,54,H,10);x.fill();}
