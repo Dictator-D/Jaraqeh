@@ -9,8 +9,8 @@ const DEFAULT_MODEL = 'openrouter/free';
 const SITE_REFERER = 'https://dictator-d.github.io/Jaraqeh/';
 const SITE_TITLE = 'Jaraqeh Studio';
 
-const BUILD_TIMEOUT_MS = 45000;
-const CHAT_TIMEOUT_MS = 18000;
+const BUILD_TIMEOUT_MS = 22000;
+const CHAT_TIMEOUT_MS = 14000;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://dictator-d.github.io',
@@ -254,7 +254,7 @@ async function handleChatRoute(env: Env, payload: ChatPayload) {
     content: heavy ? buildUserMessage(payload) : payload.message,
   });
 
-  const maxAttempts = heavy ? 3 : 2;
+  const maxAttempts = heavy ? 2 : 2;
   let lastStatus: number | null = null;
   let lastError = 'OpenRouter request failed';
   let lastHttpStatus = 502;
